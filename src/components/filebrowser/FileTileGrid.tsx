@@ -20,6 +20,7 @@ import HelpHint from "./HelpHint";
 import ToggleSwitch from "./ToggleSwitch";
 import RevealInFolderItems from "./RevealInFolderItems";
 import SendToProjectItems from "./SendToProjectItems";
+import StreamDateItem from "./StreamDateItem";
 import { formatBytes } from "../DeleteStreamDialog";
 import {
   allKindLanes,
@@ -46,7 +47,7 @@ const PREVIEW_CACHE_KEEP = 2000;
 // Kinds with a real, pre-renderable thumbnail (image resize / ffmpeg frame /
 // PDFium page). Audio intentionally has no thumbnail — it always shows a
 // static icon, by design.
-const PREVIEWABLE_KINDS = new Set(["image", "video", "document"]);
+export const PREVIEWABLE_KINDS = new Set(["image", "video", "document"]);
 
 const TILE_FULL_PX = 140;
 const TILE_DEFAULT_PX = Math.round(TILE_FULL_PX * 0.7);
@@ -77,7 +78,7 @@ function tileSizeForPreview(previewPx: number): number {
   return Math.max(TILE_MIN_PX, TILE_DEFAULT_PX - shrink);
 }
 
-const KIND_ICON: Record<string, string> = {
+export const KIND_ICON: Record<string, string> = {
   audio: "🎧",
   video: "🎬",
   document: "📄",
@@ -355,6 +356,8 @@ export default function FileTileGrid({
   // A path to bring into view once the window has been laid out (see the
   // `focusPath` effect) — the tile may not be rendered yet when it is set.
   const pendingScrollPath = useRef<string | null>(null);
+  // Where a Shift-click range starts.
+  const rangeAnchor = useRef<string | null>(null);
 
   function entryRotation(entry: DirEntryInfo): number {
     return rotationOverrides.get(entry.path) ?? entry.rotation;
@@ -623,6 +626,7 @@ export default function FileTileGrid({
     setUserPickedPath(null);
     setFolderOverlay(null);
     setFolderPrompt(null);
+    rangeAnchor.current = null;
 
     // The queue itself is seeded by the windowing effect below, with only
     // the tiles actually on screen.
@@ -806,7 +810,32 @@ export default function FileTileGrid({
       return;
     }
     setFolderOverlay(null);
+    if (ev.shiftKey) {
+      markRange(entry);
+      return;
+    }
+    rangeAnchor.current = entry.path;
+    if (ev.ctrlKey || ev.metaKey) {
+      setPreviewEntry(entry);
+      markEntryForAdd(entry);
+      return;
+    }
     activateEntry(entry);
+  }
+
+  /// Shift-click: marks everything from the last plainly or Ctrl-clicked
+  /// tile (or the previewed one) up to `entry`. Marks outside the range stay.
+  function markRange(entry: DirEntryInfo) {
+    const indexOf = (path: string | null | undefined) => visibleEntries.findIndex((e) => e.path === path);
+    const end = indexOf(entry.path);
+    let start = indexOf(rangeAnchor.current);
+    if (start === -1) start = indexOf(previewEntry?.path);
+    if (start === -1) start = end;
+    rangeAnchor.current = visibleEntries[start]?.path ?? null;
+    const range = visibleEntries.slice(Math.min(start, end), Math.max(start, end) + 1);
+    const markable = removeMode ? range.filter((e) => !e.is_dir) : addableFiles(range);
+    setPreviewEntry(entry);
+    if (markable.length > 0) collection.add(markable.map((e) => e.path));
   }
 
   function addableFiles(list: DirEntryInfo[]): DirEntryInfo[] {
@@ -1088,16 +1117,18 @@ export default function FileTileGrid({
 
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "a") {
         ev.preventDefault();
+        if (ev.repeat) return;
         // "Addable" is an import notion; in remove mode every visible file
-        // is a valid target, so Ctrl+A means all of them — and a second
-        // Ctrl+A clears them again, as the project tabs' checkbox does.
+        // is a valid target, so Ctrl+A means all of them. A second Ctrl+A
+        // clears them again.
         const addable = removeMode ? visibleEntries.filter((e) => !e.is_dir) : addableFiles(visibleEntries);
         if (addable.length === 0) {
           showToast(t("browser.folderNothingToMark"));
           return;
         }
-        if (removeMode && addable.every((e) => collection.has(e.path))) {
+        if (addable.every((e) => isMarked(e.path))) {
           collection.remove(addable.map((e) => e.path));
+          addable.forEach((e) => picks?.remove(e.path));
           return;
         }
         collection.add(addable.map((e) => e.path));
@@ -1230,7 +1261,15 @@ export default function FileTileGrid({
                   (folderOverlay?.entry.path === entry.path ? " file-tile--folder-marked" : "")
                 }
                 onClick={(ev) => handleEntryClick(entry, ev)}
-                onDoubleClick={() => handleEntryDoubleClick(entry)}
+                onDoubleClick={(ev) => {
+                  // Two quick modifier clicks have already done their work.
+                  if (!entry.is_dir && (ev.ctrlKey || ev.metaKey || ev.shiftKey)) return;
+                  handleEntryDoubleClick(entry);
+                }}
+                // Keeps a Shift-click from selecting the page's text.
+                onMouseDown={(ev) => {
+                  if (ev.shiftKey) ev.preventDefault();
+                }}
                 onContextMenu={(ev) => {
                   ev.preventDefault();
                   ev.stopPropagation();
@@ -1530,6 +1569,9 @@ export default function FileTileGrid({
         <>
           <div className="file-browser__menu-scrim" onMouseDown={() => setContextMenu(null)} />
           <div className="context-menu" style={{ left: contextMenu.x, top: contextMenu.y }}>
+            {!removeMode && addedPaths.has(contextMenu.entry.path) && (
+              <StreamDateItem path={contextMenu.entry.path} />
+            )}
             <button
               className="context-menu__item"
               onClick={async () => {
@@ -1564,13 +1606,13 @@ export default function FileTileGrid({
               <>
                 {contextMenu.entry.kind === "image" && (
                   <>
-                    <button className="context-menu__item" onClick={() => { void rotateEntry(contextMenu.entry.path, -90); setContextMenu(null); }}>
+                    <button className="context-menu__item" onClick={() => { void rotateEntry(contextMenu.entry.path, -90); collection.remove([contextMenu.entry.path]); setContextMenu(null); }}>
                       ↺ {t("browser.rotateLeft")}
                     </button>
-                    <button className="context-menu__item" onClick={() => { void rotateEntry(contextMenu.entry.path, 90); setContextMenu(null); }}>
+                    <button className="context-menu__item" onClick={() => { void rotateEntry(contextMenu.entry.path, 90); collection.remove([contextMenu.entry.path]); setContextMenu(null); }}>
                       ↻ {t("browser.rotateRight")}
                     </button>
-                    <button className="context-menu__item" onClick={() => { void rotateEntry(contextMenu.entry.path, 180); setContextMenu(null); }}>
+                    <button className="context-menu__item" onClick={() => { void rotateEntry(contextMenu.entry.path, 180); collection.remove([contextMenu.entry.path]); setContextMenu(null); }}>
                       ⟲ {t("browser.rotate180")}
                     </button>
                     <div className="context-menu__divider" />

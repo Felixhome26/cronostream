@@ -13,6 +13,7 @@
 //!
 //! Nothing is changed by the check itself apart from those new fingerprints.
 //! The only repair it offers is regenerating missing thumbnails, on request.
+//! A single tile's preview can also be made anew (`regenerate_item_thumbnail`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -428,6 +429,98 @@ pub async fn regenerate_thumbnails(app: AppHandle, operation_id: String) -> Resu
             }
         });
         Ok(made.into_inner())
+    })
+    .await
+    .map_err(|e| crate::trf!("Hintergrund-Aufgabe fehlgeschlagen: {e}", e = e))?
+}
+
+/// Makes one entry's preview anew from its file, for a tile that stays
+/// empty: replaces the stored thumbnail, records its path where the entry
+/// had none, and drops the cached browse previews of both files. The new
+/// file is written beside the old one first, so a failure destroys nothing.
+/// Returns the thumbnail's path. The app lock is not held while rendering.
+#[tauri::command]
+pub async fn regenerate_item_thumbnail(app: AppHandle, id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppStateHandle>();
+        let (project_root, original_filename, stored, thumb, kind, percent, meta) = {
+            let guard = state.lock().map_err(|e| e.to_string())?;
+            let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
+            let default_percent = crate::items::default_video_frame_percent(&current.conn);
+            current
+                .conn
+                .query_row(
+                    "SELECT original_filename, stored_path, thumbnail_path, file_type, video_frame_percent,
+                            file_size_bytes, fs_created_at, fs_modified_at
+                     FROM items WHERE id = ?1 AND removed_at IS NULL",
+                    params![id],
+                    |r| {
+                        Ok((
+                            current.path.clone(),
+                            r.get::<_, String>(0)?,
+                            PathBuf::from(r.get::<_, String>(1)?),
+                            r.get::<_, Option<String>>(2)?.map(PathBuf::from),
+                            r.get::<_, String>(3)?,
+                            r.get::<_, Option<f64>>(4)?.unwrap_or(default_percent),
+                            crate::doc_card::DocMetadata {
+                                size_bytes: r.get::<_, Option<i64>>(5)?.map(|n| n as u64),
+                                fs_created: r.get(6)?,
+                                fs_modified: r.get(7)?,
+                            },
+                        ))
+                    },
+                )
+                .map_err(|e| e.to_string())?
+        };
+        if !stored.is_file() {
+            return Err(crate::i18n::tr("Datei nicht gefunden").to_string());
+        }
+        // An entry without a thumbnail gets one under the usual year/month.
+        let wanted = thumb.clone().unwrap_or_else(|| {
+            let month_dir = stored.parent().and_then(|dir| dir.strip_prefix(project_root.join("originals")).ok());
+            let short_id = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
+            project_root.join("thumbnails").join(month_dir.unwrap_or(Path::new("0000/00"))).join(format!("{short_id}.jpg"))
+        });
+        if !inside_thumbnails(&project_root, &wanted) {
+            return Err(crate::i18n::tr("Vorschaubild liegt außerhalb des Vorschau-Ordners").to_string());
+        }
+        let stem = wanted.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let extension = wanted.extension().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "jpg".into());
+        let fresh = wanted.with_file_name(format!("{stem}-regen.{extension}"));
+        if let Some(dir) = fresh.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| crate::trf!("Konnte Vorschau-Ordner nicht anlegen: {e}", e = e))?;
+        }
+        let _ = std::fs::remove_file(&fresh);
+        let rendered = if FileKind::from_str(&kind) == Some(FileKind::Document) && crate::items::is_legacy_doc(&stored) {
+            let title = crate::items::filename_without_extension(Path::new(&original_filename));
+            crate::safe_io::catch_panic(|| crate::doc_card::render_doc_card(&title, &meta, &fresh))
+        } else if FileKind::from_str(&kind) == Some(FileKind::Document) && !crate::items::is_pdf(&stored) {
+            Err(String::new())
+        } else {
+            regenerate_one(&stored, &fresh, &kind, percent)
+        };
+        let usable = std::fs::metadata(&fresh).is_ok_and(|m| m.len() > 0);
+        if let Err(e) = rendered.and_then(|()| if usable { Ok(()) } else { Err(String::new()) }) {
+            let _ = std::fs::remove_file(&fresh);
+            return Err(e);
+        }
+        std::fs::rename(&fresh, &wanted).map_err(|e| crate::trf!("Konnte Vorschaubild nicht speichern: {e}", e = e))?;
+        let wanted_text = wanted.to_string_lossy().into_owned();
+        {
+            let guard = crate::state::lock_project(&state, &project_root)?;
+            let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
+            current
+                .conn
+                .execute("UPDATE items SET thumbnail_path = ?1 WHERE id = ?2", params![wanted_text, id])
+                .map_err(|e| e.to_string())?;
+        }
+        if let Some(cache) = app.try_state::<crate::preview_cache::PreviewCacheHandle>() {
+            if let Ok(conn) = cache.lock() {
+                crate::preview_cache::forget(&conn, &stored.to_string_lossy());
+                crate::preview_cache::forget(&conn, &wanted_text);
+            }
+        }
+        Ok(wanted_text)
     })
     .await
     .map_err(|e| crate::trf!("Hintergrund-Aufgabe fehlgeschlagen: {e}", e = e))?

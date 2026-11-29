@@ -235,7 +235,7 @@ export const HELP_DE: HelpTexts = {
             "**Einstellungen:** alle Einstellungen und „Über CronoStream“",
           ],
         },
-        { p: "**✓ Fertig** oben rechts schließt den Werkzeugkasten. Zoom und Position der Zeitleiste bleiben dabei erhalten." },
+        { p: "**✓ Fertig** oben rechts schließt den Werkzeugkasten. Zoom und Position der Zeitleiste bleiben dabei erhalten. Hinzugefügte oder entfernte Dateien erscheinen bzw. verschwinden auf der Zeitleiste sofort, nicht erst beim Schließen." },
       ],
     },
     "kopf-peek": {
@@ -297,7 +297,7 @@ export const HELP_DE: HelpTexts = {
           list: [
             "**Zeigen (nur mit Auslöser Hover):** Ruht der Mauszeiger kurz auf einem Stapel, klappt er auf: oben die große Vorschau, darunter alle Dateien des Stapels als Raster. Beim Überfahren einer kleinen Kachel wechselt die Vorschau.",
             "**Klick (ab Werk):** klappt den Stapel auf: oben die große Vorschau, darunter alle Dateien als Raster. Ist in den Einstellungen „In Zeitleiste hineinzoomen“ gewählt, zoomt der Klick stattdessen so weit hinein, bis sich der Stapel in Einzelkacheln auflöst; geht das nicht, weil die Dateien zu dicht liegen, klappt der Stapel auf.",
-            "**Im aufgeklappten Stapel:** Klick auf eine Kachel öffnet die Detailansicht, Strg-Klick markiert sie. Esc oder ein Klick auf den freien Hintergrund schließt den Stapel.",
+            "**Im aufgeklappten Stapel:** Klick auf eine Kachel öffnet die Detailansicht, Strg-Klick markiert sie, ein Rechtsklick öffnet das Kachelmenü. Esc oder ein Klick auf den freien Hintergrund schließt den Stapel.",
           ],
         },
         { p: "Auslöser, Aktion und Zoom-Bremse werden in den Einstellungen unter **Stapel & Zoom** festgelegt." },
@@ -327,11 +327,12 @@ export const HELP_DE: HelpTexts = {
             "**In Standard-App öffnen**",
             "**Datei im Stream-Ordner anzeigen** / **Datei im Quellordner anzeigen** (ausgegraut, wenn das Original nicht mehr existiert)",
             "Bei Bildern: **90° nach links/rechts drehen**, **180° drehen**. Das dreht nur die Anzeige, die Datei bleibt unverändert.",
+            "Bei Fotos, Videos, PDF- und .doc-Dateien sowie Dokumenten mit Vorschaubild: **Vorschau neu erzeugen**. Das ersetzt das gespeicherte Vorschaubild durch ein neues aus der Datei, etwa wenn eine Kachel leer bleibt.",
             "**In anderen Stream einfügen**: legt die Datei auf die Warteliste eines anderen Streams",
             "**Entfernen**: nimmt die Datei aus dem Stream (in den Papierkorb)",
           ],
         },
-        { p: "Bei Tagebucheinträgen enthält das Menü nur **Bearbeiten** und **Entfernen**." },
+        { p: "Das Menü öffnet sich auch auf den kleinen Kacheln und der großen Vorschau eines aufgeklappten Stapels oder Clusters; die Ansicht bleibt dabei offen. Ausgenommen sind die Anhänge eines Tagebucheintrags. Bei Tagebucheinträgen enthält das Menü nur **Bearbeiten** und **Entfernen**." },
       ],
     },
     "zl-rechtsklick-frei": {
@@ -558,7 +559,7 @@ export const HELP_DE: HelpTexts = {
     "add-uebersicht": {
       title: "Reiter „Übersicht“ im Dateibrowser",
       blocks: [
-        { p: "Links wird ein Ordner gewählt: über das Pfadfeld (**Los**), die Schnellzugriffe (Persönlicher Ordner, Desktop, Bilder, Dokumente, Downloads) oder die Laufwerke. Rechts erscheinen seine Dateien als Kacheln." },
+        { p: "Links wird ein Ordner gewählt: über das Pfadfeld (**Los**), die Schnellzugriffe (Persönlicher Ordner, Desktop, Bilder, Dokumente, Downloads) oder die Laufwerke. Rechts erscheinen seine Dateien als Kacheln. Beim nächsten Öffnen zeigt der Dateimanager wieder den zuletzt gezeigten Ordner des Streams; gibt es ihn nicht mehr, den Standardordner." },
         {
           list: [
             "**Klick:** zeigt die Datei in der Vorschau rechts. Bilder lassen sich dort zoomen und drehen, Video und Audio abspielen. Der Rand der Vorschau lässt sich ziehen.",
@@ -566,9 +567,10 @@ export const HELP_DE: HelpTexts = {
             "**Hineinscrollen ins Vorschaubild** (Mausrad nach vorn) öffnet wie die Lupe den freien Zoom. Nur die Bildfläche reagiert; außerhalb davon und beim Rad nach hinten scrollt die Vorschau wie bisher. Gilt auch beim Durchsuchen der Festplatte.",
             "**Doppelklick oder Leertaste:** markiert die Datei zum Hinzufügen (goldener Rahmen mit Häkchen).",
             "**Ordner:** Klick bietet an, den ganzen Ordner zu markieren (auf Wunsch mit Unterordnern), Doppelklick öffnet ihn.",
-            "**Pfeiltasten** bewegen sich durchs Raster, **Strg+A** markiert alle hinzufügbaren Dateien.",
+            "**Strg+Klick** (Mac: Cmd-Klick) markiert eine Datei oder hebt ihre Markierung auf, **Umschalt+Klick** markiert den ganzen Bereich ab der zuletzt angeklickten Datei.",
+            "**Pfeiltasten** bewegen sich durchs Raster, **Strg+A** markiert alle hinzufügbaren Dateien, ein zweites Strg+A hebt das wieder auf.",
             "**↑ Übergeordneter Ordner**, **Dateien in Unterordnern anzeigen**, Typ-Chips (Fotos, Videos, Audio, Dokumente), **Bereits im Stream enthaltene Dateien ausblenden** und **Sortieren** (Name, Größe, Erstellt, Geändert, mit Richtungspfeil).",
-            "**Rechtsklick:** In Standardprogramm öffnen, Ordner anzeigen, In anderen Stream einfügen.",
+            "**Rechtsklick:** In Standardprogramm öffnen, Ordner anzeigen, In anderen Stream einfügen. Bei Dateien, die schon im Stream sind, zeigt das Menü oben **Im Stream unter:** mit dem Datum, unter dem sie dort liegen (auch im Reiter „Einzelbild“).",
           ],
         },
         { p: "Bereits vorhandene Dateien tragen das Band „Bereits im Stream“. Unter jeder Kachel steht das Datum, das beim Hinzufügen verwendet würde, mit seiner Quelle in Klammern. Markierte, bereits vorhandene Dateien lassen sich mit **Entfernen (N)** wieder aus dem Stream nehmen. Ist **Arbeitskopie beim Entfernen löschen** eingeschaltet, fragt vorher ein Dialog nach, denn dann wird endgültig gelöscht." },
@@ -578,7 +580,9 @@ export const HELP_DE: HelpTexts = {
       title: "Die Sammlung und „Zu CronoStream hinzufügen“",
       blocks: [
         { p: "Alle Markierungen aus allen besuchten Ordnern und Reitern wandern in eine gemeinsame Sammlung. Sie bleibt bei Ordnerwechseln und sogar über das Beenden der App hinweg erhalten." },
-        { p: "Sobald etwas gesammelt ist, erscheint unten rechts der goldene Knopf **Zu CronoStream hinzufügen** mit Zähler. Er öffnet die Liste aller gesammelten Dateien. Einzelne lassen sich mit **Von der Liste entfernen** herausnehmen. Mit denselben beiden Prüf-Kästchen wie im Prüffenster und **Hinzufügen** werden sie übernommen." },
+        { p: "Sobald etwas gesammelt ist, erscheint unten rechts der goldene Knopf **Zu CronoStream hinzufügen** mit Zähler. Er öffnet die Liste aller gesammelten Dateien, jede mit Vorschaubild (ohne Vorschau: Symbol des Dateityps). Einzelne lassen sich mit **Von der Liste entfernen** herausnehmen, **Liste leeren** nimmt alle herunter. Die Dateien selbst bleiben dabei unverändert." },
+        { p: "Rechts neben jeder Datei steht das Datum, unter dem sie eingefügt wird, samt Quelle. Es lässt sich von Hand ändern; **↺** stellt das ermittelte Datum wieder her. Bei mehreren Dateien setzt das Feld oben mit **Für alle übernehmen** ein gemeinsames Datum, **Alle zurücksetzen** hebt alle Änderungen auf. Ohne Eingabe bleibt das ermittelte Datum." },
+        { p: "Mit denselben beiden Prüf-Kästchen wie im Prüffenster und **Hinzufügen** werden die Dateien übernommen." },
       ],
     },
     "add-einzelbild": {
@@ -739,6 +743,7 @@ export const HELP_DE: HelpTexts = {
             "**Filter oben:** Textfeld (sucht in Dateiname und Inhalt), Schalter **Zeitraum** mit **Zeitstempel im Stream** oder **Eingefügt am** und Von/Bis, Typ-Chips.",
             "**Klick:** zeigt die Datei in der Vorschau rechts (warmweißer Ring).",
             "**Doppelklick oder Leertaste:** markiert sie für die Sammelaktion (roter Ring). Pfeiltasten bewegen sich durchs Raster.",
+            "**Strg+Klick** (Mac: Cmd-Klick) markiert eine Datei oder hebt ihre Markierung auf, **Umschalt+Klick** markiert den ganzen Bereich ab der zuletzt angeklickten Datei.",
             "**Sammelkästchen** links oben bzw. **Strg+A:** alle sichtbaren Dateien markieren oder alles aufheben. Daneben stehen Anzahl und Gesamtgröße.",
           ],
         },
@@ -748,7 +753,7 @@ export const HELP_DE: HelpTexts = {
     "verw-aktionen": {
       title: "Das Aktionen-Menü",
       blocks: [
-        { p: "Erst aktiv, wenn etwas markiert ist. Dieselben Einträge stehen im Rechtsklick-Menü, dort zusätzlich das Drehen von Bildern." },
+        { p: "Erst aktiv, wenn etwas markiert ist. Dieselben Einträge stehen im Rechtsklick-Menü, dort zusätzlich das Drehen von Bildern. Nach einer ausgeführten Aktion sind die bearbeiteten Dateien nicht mehr markiert." },
         {
           list: [
             "**Datum ändern…:** einzeln oder gestaffelt mit Zeitversatz",
@@ -1218,7 +1223,9 @@ export const HELP_DE: HelpTexts = {
           keys: [
             ["Pfeiltasten", "Übersicht/Datei-Operationen: durchs Raster bewegen"],
             ["Leertaste / Doppelklick", "Datei markieren"],
-            ["Strg+A", "alle Dateien markieren (in Datei-Operationen und Papierkorb: erneut = aufheben)"],
+            ["Strg+Klick", "Datei markieren bzw. Markierung aufheben"],
+            ["Umschalt+Klick", "Bereich markieren"],
+            ["Strg+A", "alle Dateien markieren, erneut = aufheben"],
             ["→ / ← / Rücktaste", "Einzelbild: blättern"],
             ["Strg+Enter", "Tagebucheintrag speichern"],
             ["Strg+V", "Tagebuch-Editor: Bild als Anhang einfügen"],

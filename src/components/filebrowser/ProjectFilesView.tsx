@@ -48,6 +48,8 @@ export interface ProjectFilesActionContext {
   /// grid's own "Datum ändern" context-menu entry opens, just reachable
   /// from the tab's own toolbar dropdown too.
   changeDate: (paths: string[]) => void;
+  /// Drops all marks — for actions that don't go through `run`.
+  clearMarks: () => void;
   /// Marks the files with these ids (those currently loaded), e.g. to hand
   /// a set of files back to the user after an action left them behind.
   markIds: (ids: string[]) => void;
@@ -398,6 +400,7 @@ export default function ProjectFilesView({
     busy,
     run,
     changeDate: (paths) => setChangeDatePaths(paths),
+    clearMarks: marks.clear,
     markIds: (ids) => marks.add(allEntries.filter((entry) => ids.includes(entry.id)).map((entry) => entry.path)),
   };
 
@@ -521,6 +524,7 @@ export default function ProjectFilesView({
           thumbnailUrls={thumbnailUrls}
           onCancel={() => setChangeDatePaths(null)}
           onSaved={() => {
+            marks.remove(changeDatePaths);
             setChangeDatePaths(null);
             void reload();
             onDataChanged?.();

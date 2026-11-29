@@ -3,10 +3,14 @@ import { invoke, runBusy } from "../../busy";
 import type { AddItemsResult } from "../../types";
 import type { PathCollection } from "../../hooks/useCollection";
 import type { PickedList } from "../../hooks/usePickedList";
-import { t, tn } from "../../i18n";
+import { t, timestampSourceLabel, tn } from "../../i18n";
 import { useToast } from "../../ToastContext";
 import { notifyDuplicatesFound } from "../../utils/duplicateImportToast";
-import { datedPathFor, ensureDateInfos, forgetDateChoices } from "../../utils/dateChoices";
+import { datedPathFor, ensureDateInfos, forgetDateChoices, useDateInfo } from "../../utils/dateChoices";
+import { fromDatetimeLocalValue, toDatetimeLocalValue } from "../../utils/datetime";
+import SegmentedDateTimeInput from "../SegmentedDateTimeInput";
+import CollectThumb from "./CollectThumb";
+import type { DatedPath } from "../../types";
 import { useProgress } from "../../ProgressContext";
 
 // Same sticky preference the drop box uses (see `PendingDrops`): whether a
@@ -34,6 +38,71 @@ function loadManualReview(): boolean {
 
 function baseName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
+}
+
+/// The entry to add for `path`: the date typed in the dialog if there is one,
+/// else the automatically determined (or tile-picked) one. `null` for a path
+/// whose dates could not be read.
+function entryFor(path: string, typed: string | undefined): DatedPath | null {
+  const entry = datedPathFor(path);
+  const iso = typed ? fromDatetimeLocalValue(typed) : null;
+  if (!entry || !iso) return entry;
+  // The date field only snaps future values back on blur.
+  const timestamp = new Date(iso) > new Date() ? new Date().toISOString() : iso;
+  return { path, timestamp, timestamp_source: "manual" };
+}
+
+interface RowProps {
+  path: string;
+  typed: string | undefined;
+  disabled: boolean;
+  onType: (value: string) => void;
+  onReset: () => void;
+  onRemove: () => void;
+}
+
+/// One collected file with the date it will be filed under.
+function CollectRow({ path, typed, disabled, onType, onReset, onRemove }: RowProps) {
+  useDateInfo(path);
+  const entry = datedPathFor(path);
+  return (
+    <div className="collect-list__row" title={path}>
+      <CollectThumb path={path} />
+      <span className="collect-list__name">{baseName(path)}</span>
+      {entry && (
+        <span className="collect-list__date">
+          <span className="collect-list__source">
+            {timestampSourceLabel(typed === undefined ? entry.timestamp_source : "manual")}
+          </span>
+          <SegmentedDateTimeInput
+            className="collect-date-input"
+            autoFocus={false}
+            value={typed ?? toDatetimeLocalValue(entry.timestamp)}
+            onChange={onType}
+          />
+          <button
+            className="icon-btn"
+            style={{ visibility: typed === undefined ? "hidden" : "visible" }}
+            disabled={disabled}
+            onClick={onReset}
+            title={t("browser.collect.dateReset")}
+            aria-label={t("browser.collect.dateReset")}
+          >
+            ↺
+          </button>
+        </span>
+      )}
+      <button
+        className="icon-btn"
+        disabled={disabled}
+        onClick={onRemove}
+        title={t("browser.collect.remove")}
+        aria-label={t("browser.collect.remove")}
+      >
+        ✕
+      </button>
+    </div>
+  );
 }
 
 interface Props {
@@ -70,6 +139,11 @@ export default function CollectionAddButton({
   const [busy, setBusy] = useState(false);
   const [checkWithAi, setCheckWithAiState] = useState(loadCheckWithAi);
   const [manualReview, setManualReviewState] = useState(loadManualReview);
+  // Dates typed in the dialog, per path ("YYYY-MM-DDTHH:mm"). A path without
+  // one keeps its automatic date.
+  const [typedDates, setTypedDates] = useState<Record<string, string>>({});
+  // The "same date for all" field; `null` until edited.
+  const [commonDate, setCommonDate] = useState<string | null>(null);
 
   const all = new Set<string>([...collection.paths, ...picks.picked.keys()]);
   const paths = [...all].filter((p) => !addedPaths.has(p));
@@ -83,6 +157,30 @@ export default function CollectionAddButton({
     stale.forEach((p) => picks.remove(p));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [addedPaths]);
+
+  useEffect(() => {
+    if (open) void ensureDateInfos(paths);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, paths.join("\n")]);
+
+  // Re-renders once the first file's date is known, which seeds the common field.
+  useDateInfo(paths[0] ?? "");
+  const firstEntry = paths.length > 0 ? datedPathFor(paths[0]) : null;
+  const commonValue = commonDate ?? toDatetimeLocalValue(firstEntry?.timestamp ?? new Date().toISOString());
+
+  function openDialog() {
+    setTypedDates({});
+    setCommonDate(null);
+    setOpen(true);
+  }
+
+  function resetDate(path: string) {
+    setTypedDates((prev) => {
+      const next = { ...prev };
+      delete next[path];
+      return next;
+    });
+  }
 
   useEffect(() => {
     if (!open || busy) return;
@@ -123,6 +221,14 @@ export default function CollectionAddButton({
     picks.remove(path);
   }
 
+  // Only the marks go; the files themselves are not touched.
+  function discardAll() {
+    collection.clear();
+    picks.clear();
+    forgetDateChoices(paths);
+    setOpen(false);
+  }
+
   // One spinner for the whole import, including the reloads after it —
   // see `runBusy`.
   function addAll() {
@@ -134,7 +240,7 @@ export default function CollectionAddButton({
     if (toAdd.length === 0) return;
     setBusy(true);
     await ensureDateInfos(toAdd);
-    const entries = toAdd.map(datedPathFor).filter((e) => e !== null);
+    const entries = toAdd.map((p) => entryFor(p, typedDates[p])).filter((e) => e !== null);
     const operationId = crypto.randomUUID();
     startOperation({ id: operationId, label: t("browser.collect.title"), total: entries.length });
     try {
@@ -177,7 +283,7 @@ export default function CollectionAddButton({
 
   return (
     <>
-      <button className="collect-fab" onClick={() => setOpen(true)} title={t("browser.collect.title")}>
+      <button className="collect-fab" onClick={openDialog} title={t("browser.collect.title")}>
         <span className="collect-fab__icon">📥</span>
         {t("browser.collect.button")}
         <span className="collect-fab__count">{paths.length}</span>
@@ -185,25 +291,45 @@ export default function CollectionAddButton({
 
       {open && (
         <div className="modal-overlay" onMouseDown={() => !busy && setOpen(false)}>
-          <div className="modal-card modal-card--wide" onMouseDown={(ev) => ev.stopPropagation()}>
+          <div className="modal-card modal-card--wide collect-dialog" onMouseDown={(ev) => ev.stopPropagation()}>
             <h3 className="modal-card__title">{t("browser.collect.title")}</h3>
             <p className="modal-card__body">
               {tn(paths.length, "browser.collect.explain")}
             </p>
+            <p className="modal-card__body">{t("browser.collect.dateHint")}</p>
+            {paths.length > 1 && (
+              <div className="change-date__bulk">
+                <SegmentedDateTimeInput
+                  className="collect-date-input"
+                  autoFocus={false}
+                  value={commonValue}
+                  onChange={setCommonDate}
+                />
+                <button
+                  className="btn"
+                  disabled={busy || (commonDate === null && !firstEntry)}
+                  onClick={() => setTypedDates(Object.fromEntries(paths.map((p) => [p, commonValue])))}
+                >
+                  {t("fileOps.applyToAll")}
+                </button>
+                {paths.some((p) => typedDates[p] !== undefined) && (
+                  <button className="btn" disabled={busy} onClick={() => setTypedDates({})}>
+                    {t("browser.collect.dateResetAll")}
+                  </button>
+                )}
+              </div>
+            )}
             <div className="collect-list">
               {paths.map((p) => (
-                <div className="collect-list__row" key={p} title={p}>
-                  <span className="collect-list__name">{baseName(p)}</span>
-                  <button
-                    className="icon-btn"
-                    disabled={busy}
-                    onClick={() => discard(p)}
-                    title={t("browser.collect.remove")}
-                    aria-label={t("browser.collect.remove")}
-                  >
-                    ✕
-                  </button>
-                </div>
+                <CollectRow
+                  key={p}
+                  path={p}
+                  typed={typedDates[p]}
+                  disabled={busy}
+                  onType={(value) => setTypedDates((prev) => ({ ...prev, [p]: value }))}
+                  onReset={() => resetDate(p)}
+                  onRemove={() => discard(p)}
+                />
               ))}
             </div>
             <label className="collect-ai">
@@ -220,6 +346,14 @@ export default function CollectionAddButton({
               {t("pending.checkWithAiAfterImport")}
             </label>
             <div className="modal-card__actions">
+              <button
+                className="btn collect-clear"
+                disabled={busy}
+                onClick={discardAll}
+                title={t("browser.collect.clearHint")}
+              >
+                {t("browser.collect.clear")}
+              </button>
               <button className="btn" disabled={busy} onClick={() => setOpen(false)}>
                 {t("browser.folderCancel")}
               </button>

@@ -180,18 +180,18 @@ fn has_ext(path: &Path, ext: &str) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(ext))
 }
 
-fn is_pdf(path: &Path) -> bool {
+pub(crate) fn is_pdf(path: &Path) -> bool {
     has_ext(path, "pdf")
 }
 
-fn is_legacy_doc(path: &Path) -> bool {
+pub(crate) fn is_legacy_doc(path: &Path) -> bool {
     has_ext(path, "doc")
 }
 
 /// Filename with its extension stripped, used as the legacy `.doc` title
 /// everywhere (generated card image, pre-filled display name) — falls back
 /// to the full filename if it has no extension to strip for some reason.
-fn filename_without_extension(path: &Path) -> String {
+pub(crate) fn filename_without_extension(path: &Path) -> String {
     path.file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
@@ -774,6 +774,20 @@ pub(crate) fn kind_str(kind: FileKind) -> &'static str {
         FileKind::Email => "email",
         FileKind::Other => "other",
     }
+}
+
+/// Id and timeline date of every live item imported from `source_path`.
+pub fn stream_dates_for_source(conn: &Connection, source_path: &str) -> Result<Vec<(String, String)>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, resolved_timestamp FROM items
+             WHERE source_path = ?1 AND removed_at IS NULL ORDER BY resolved_timestamp",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([source_path], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
 
 /// Returns the set of already-imported source paths, so the browser can

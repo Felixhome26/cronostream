@@ -4,6 +4,7 @@ import { t } from "../../i18n";
 import type { DiaryRequest } from "../DiaryDialog";
 import RevealInFolderItems from "../filebrowser/RevealInFolderItems";
 import SendToProjectItems from "../filebrowser/SendToProjectItems";
+import { canRegeneratePreview } from "../../utils/timeline/preview";
 
 export interface ContextMenuState {
   item: ItemInfo;
@@ -20,6 +21,7 @@ interface Props {
   onOpenExternally: (item: ItemInfo) => void;
   onRotate: (item: ItemInfo, delta: number) => void;
   onRemove: (item: ItemInfo) => void;
+  onRegeneratePreview: (item: ItemInfo) => void;
   onClose: () => void;
 }
 
@@ -33,6 +35,7 @@ export default function TileContextMenu({
   onOpenExternally,
   onRotate,
   onRemove,
+  onRegeneratePreview,
   onClose,
 }: Props) {
   return (
@@ -90,6 +93,17 @@ export default function TileContextMenu({
                 ⟲ {t("timeline.rotate180")}
               </button>
             </>
+          )}
+          {canRegeneratePreview(menu.item) && (
+            <button
+              className="context-menu__item"
+              onClick={() => {
+                onRegeneratePreview(menu.item);
+                onClose();
+              }}
+            >
+              🔄 {t("timeline.regeneratePreview")}
+            </button>
           )}
           <SendToProjectItems paths={[menu.item.stored_path]} onDone={onClose} />
           <button className="context-menu__item context-menu__item--danger" onClick={() => onRemove(menu.item)}>

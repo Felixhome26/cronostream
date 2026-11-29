@@ -173,6 +173,13 @@ pub fn set_full(conn: &Connection, path: &str, max_dim: u32, mtime: i64, size: i
     note_write(conn);
 }
 
+/// Drops every cached rendition of one file.
+pub fn forget(conn: &Connection, path: &str) {
+    for table in ["preview_cache", "full_preview_cache_sized"] {
+        let _ = conn.execute(&format!("DELETE FROM {table} WHERE path = ?1"), params![path]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

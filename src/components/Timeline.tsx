@@ -130,6 +130,7 @@ import {
 } from "./timeline/PhaseMenus";
 import ClusterOverlay, { type ClusterSource } from "./timeline/ClusterOverlay";
 import ThumbImg from "./timeline/ThumbImg";
+import { previewVersions } from "../utils/timeline/preview";
 import TimelineViewer from "./timeline/TimelineViewer";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { useViewerEdits } from "./timeline/useViewerEdits";
@@ -1143,7 +1144,9 @@ export default function Timeline({
     if (!mediaServer) return {} as Record<string, string>;
     const map: Record<string, string> = {};
     for (const item of items) {
-      if (item.thumbnail_path) map[item.id] = fileUrl(mediaServer, item.thumbnail_path);
+      if (!item.thumbnail_path) continue;
+      const version = previewVersions.get(item.id);
+      map[item.id] = fileUrl(mediaServer, item.thumbnail_path) + (version ? `&v=${version}` : "");
     }
     for (const item of virtualItems) {
       if (item.file_type === "image") map[item.id] = fileUrl(mediaServer, item.stored_path);
@@ -3572,8 +3575,10 @@ export default function Timeline({
   // this is just click-to-open — still distinguishing a click from the
   // start of a pan the same way.
   function handlePileClick(item: ItemInfo, ev: React.MouseEvent) {
-    if (ev.button !== 0) return;
+    // A right-click is for the tile's menu: like any other press it must not
+    // reach the backdrop, which would close the pile.
     ev.stopPropagation();
+    if (ev.button !== 0) return;
     if (ev.ctrlKey || ev.metaKey) {
       toggleSelectionIds([item.id]);
       return;
@@ -3681,6 +3686,20 @@ export default function Timeline({
       // not fatal — rotation just stays as it was
     }
     setContextMenu(null);
+  }
+
+  // The new URL comes from the changed item together with its new version
+  // (see previewVersions).
+  async function regeneratePreview(item: ItemInfo) {
+    try {
+      const path = await invoke<string>("regenerate_item_thumbnail", { id: item.id });
+      previewVersions.set(item.id, Date.now());
+      setItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, thumbnail_path: path } : i)));
+      setViewerItem((v) => (v && v.id === item.id ? { ...v, thumbnail_path: path } : v));
+      showToast(t("timeline.previewRegenerated"));
+    } catch (e) {
+      showToast(t("timeline.previewFailed").replace("{error}", String(e)));
+    }
   }
 
   // Served over the loopback file server rather than read across IPC: a
@@ -5088,6 +5107,7 @@ export default function Timeline({
           onOpenExternally={openExternally}
           onRotate={rotateItem}
           onRemove={removeItem}
+          onRegeneratePreview={(item) => void regeneratePreview(item)}
           onClose={() => setContextMenu(null)}
         />
       )}
@@ -5146,6 +5166,7 @@ export default function Timeline({
           onGridScroll={checkPileGridOverflow}
           gridHasMore={pileGridHasMore}
           renderThumb={renderClusterThumb}
+          onContextMenu={handleTileContextMenu}
           renderLabel={renderTileLabel}
         />
       )}

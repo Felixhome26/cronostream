@@ -633,6 +633,18 @@ pub fn list_added_source_paths(state: State<AppStateHandle>) -> Result<Vec<Strin
     items::list_added_source_paths(&current.conn)
 }
 
+/// The timeline dates under which this source file lies in the stream
+/// (usually one), for the file manager's context menu. Entries the private
+/// mode hides report nothing.
+#[tauri::command(async)]
+pub fn get_stream_dates(state: State<AppStateHandle>, path: String) -> Result<Vec<String>, String> {
+    let guard = state.lock().map_err(|e| e.to_string())?;
+    let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
+    let hidden = crate::privacy::hidden_ids(current, crate::privacy::Surface::Views)?.unwrap_or_default();
+    let rows = items::stream_dates_for_source(&current.conn, &path)?;
+    Ok(rows.into_iter().filter(|(id, _)| !hidden.contains(id)).map(|(_, date)| date).collect())
+}
+
 /// Where a file can be shown in the system file manager: its copy inside
 /// the stream folder and the original it was imported from.
 #[derive(Serialize)]

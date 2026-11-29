@@ -282,6 +282,7 @@ export default function FileOpsTab({ restrictToIds, autoMarkIds, onSendToAi, onD
     try {
       await writeClipboardText(ctx.marked.map((entry) => entry.path).join("\n"));
       showToast(`${t("fileOps.pathListClipboardToast")} (${ctx.marked.length})`);
+      ctx.clearMarks();
     } catch (err) {
       showToast(String(err));
     }
@@ -293,6 +294,7 @@ export default function FileOpsTab({ restrictToIds, autoMarkIds, onSendToAi, onD
     try {
       await invoke<void>("write_text_file", { path: dest, content: ctx.marked.map((entry) => entry.path).join("\n") + "\n" });
       showToast(`${t("fileOps.pathListFileToast")} (${ctx.marked.length})`);
+      ctx.clearMarks();
     } catch (err) {
       showToast(String(err));
     }

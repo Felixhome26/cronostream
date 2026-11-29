@@ -850,6 +850,11 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
         "No se pudo guardar la miniatura: {e}",
     ),
     (
+        "Vorschaubild liegt außerhalb des Vorschau-Ordners",
+        "Thumbnail is outside the thumbnails folder",
+        "La miniatura está fuera de la carpeta de vistas previas",
+    ),
+    (
         "Konnte Zielordner nicht anlegen: {e}",
         "Could not create target folder: {e}",
         "No se pudo crear la carpeta de destino: {e}",

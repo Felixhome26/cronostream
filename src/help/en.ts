@@ -234,7 +234,7 @@ export const HELP_EN: HelpTexts = {
             "**Settings:** all settings and “About CronoStream”",
           ],
         },
-        { p: "**✓ Done** at the top right closes the toolbox. The timeline keeps its zoom and position." },
+        { p: "**✓ Done** at the top right closes the toolbox. The timeline keeps its zoom and position. Files added or removed appear on or disappear from the timeline at once, not only on closing." },
       ],
     },
     "kopf-peek": {
@@ -296,7 +296,7 @@ export const HELP_EN: HelpTexts = {
           list: [
             "**Hover (only with the Hover trigger):** When the pointer rests on a stack for a moment, it opens: a large preview at the top, all files of the stack as a grid below. Moving over a small tile switches the preview.",
             "**Click (default):** opens the stack: a large preview at the top, all files as a grid below. If “Zoom into timeline” is chosen in the settings, the click zooms in instead until the stack dissolves into single tiles; if that's impossible because the files are too close together, the stack opens.",
-            "**In an open stack:** clicking a tile opens the detail view, Ctrl+click marks it. Esc or a click on the empty background closes the stack.",
+            "**In an open stack:** clicking a tile opens the detail view, Ctrl+click marks it, a right-click opens the tile menu. Esc or a click on the empty background closes the stack.",
           ],
         },
         { p: "Trigger, action and zoom brake are set in the settings under **Stacks & Zoom**." },
@@ -326,11 +326,12 @@ export const HELP_EN: HelpTexts = {
             "**Open in default app**",
             "**Show file in stream folder** / **Show file in source folder** (grayed out if the original no longer exists)",
             "For images: **Rotate 90° left/right**, **Rotate 180°**. This only rotates the display, the file stays unchanged.",
+            "For photos, videos, PDF and .doc files and documents with a preview image: **Regenerate preview**. This replaces the stored preview image with a new one made from the file, for instance if a tile stays empty.",
             "**Add to another stream**: puts the file in another stream's queue",
             "**Remove**: takes the file out of the stream (into the trash)",
           ],
         },
-        { p: "For diary entries the menu only offers **Edit** and **Remove**." },
+        { p: "The menu also opens on the small tiles and the large preview of an opened pile or cluster; the view stays open. The attachments of a diary entry are an exception. For diary entries the menu only offers **Edit** and **Remove**." },
       ],
     },
     "zl-rechtsklick-frei": {
@@ -557,7 +558,7 @@ export const HELP_EN: HelpTexts = {
     "add-uebersicht": {
       title: "The “Overview” tab in the file browser",
       blocks: [
-        { p: "A folder is chosen on the left: via the path field (**Go**), the quick links (home folder, desktop, pictures, documents, downloads) or the drives. Its files appear as tiles on the right." },
+        { p: "A folder is chosen on the left: via the path field (**Go**), the quick links (home folder, desktop, pictures, documents, downloads) or the drives. Its files appear as tiles on the right. The next time, the file manager opens at the folder last shown for the stream, or at the default folder if it no longer exists." },
         {
           list: [
             "**Click:** shows the file in the preview on the right. Images can be zoomed and rotated there, video and audio played. The preview's edge can be dragged.",
@@ -565,9 +566,10 @@ export const HELP_EN: HelpTexts = {
             "**Scrolling into the preview image** (wheel forwards) opens free zoom, like the magnifier. Only the image area reacts; outside it and when scrolling backwards the preview scrolls as before. Also applies when searching the disk.",
             "**Double click or Space:** marks the file for adding (golden frame with a check mark).",
             "**Folders:** a click offers to mark the whole folder (optionally with subfolders), a double click opens it.",
-            "**Arrow keys** move through the grid, **Ctrl+A** marks every file that can be added.",
+            "**Ctrl+click** (Mac: Cmd+click) marks a file or clears its mark, **Shift+click** marks the whole range from the file clicked last.",
+            "**Arrow keys** move through the grid, **Ctrl+A** marks every file that can be added, a second Ctrl+A clears the marks.",
             "**↑ Parent folder**, **Show files in subfolders**, type chips (photos, videos, audio, documents), **Hide files already in the stream** and **Sort** (name, size, created, modified, with a direction arrow).",
-            "**Right-click:** open in default program, show folder, add to another stream.",
+            "**Right-click:** open in default program, show folder, add to another stream. For files already in the stream, the menu shows **In the stream under:** at the top, with the date they are filed under there (also in the “Single image” tab).",
           ],
         },
         { p: "Files that are already there carry the band “Already in the stream”. Under each tile is the date that would be used when adding, with its source in brackets. Marked files that are already there can be taken out of the stream again with **Remove (N)**. If **Delete working copy on removal** is switched on, a dialog asks first, because the files are then deleted for good." },
@@ -577,7 +579,9 @@ export const HELP_EN: HelpTexts = {
       title: "The collection and “Add to the stream”",
       blocks: [
         { p: "Everything marked, in all visited folders and tabs, goes into one shared collection. It survives changing folders and even quitting the app." },
-        { p: "As soon as something is collected, the golden **Add to the stream** button with a counter appears at the bottom right. It opens the list of all collected files. Single ones can be taken out with **Remove from list**. With the same two review boxes as in the review window, **Add** brings them in." },
+        { p: "As soon as something is collected, the golden **Add to the stream** button with a counter appears at the bottom right. It opens the list of all collected files, each with a preview image (without a preview: the icon of the file type). Single ones can be taken out with **Remove from list**, **Clear list** takes all of them off. The files themselves stay unchanged." },
+        { p: "Next to each file is the date it will be added under, with its source. It can be changed by hand; **↺** restores the detected date. With several files, the field at the top and **Apply to all** set a common date, **Reset all** undoes all changes. Without input, the detected date is kept." },
+        { p: "With the same two review boxes as in the review window, **Add** brings the files in." },
       ],
     },
     "add-einzelbild": {
@@ -738,6 +742,7 @@ export const HELP_EN: HelpTexts = {
             "**Filters at the top:** text field (searches file name and content), a **Date range** switch with **Timestamp in the stream** or **Added on** and from/to, type chips.",
             "**Click:** shows the file in the preview on the right (warm white ring).",
             "**Double click or Space:** marks it for the batch action (red ring). Arrow keys move through the grid.",
+            "**Ctrl+click** (Mac: Cmd+click) marks a file or clears its mark, **Shift+click** marks the whole range from the file clicked last.",
             "**Select-all box** at the top left or **Ctrl+A:** mark all visible files or clear everything. Count and total size are shown next to it.",
           ],
         },
@@ -747,7 +752,7 @@ export const HELP_EN: HelpTexts = {
     "verw-aktionen": {
       title: "The Actions menu",
       blocks: [
-        { p: "Only active when something is marked. The same entries are in the right-click menu, which also offers rotating images." },
+        { p: "Only active when something is marked. The same entries are in the right-click menu, which also offers rotating images. After an action has run, the files it worked on are no longer marked." },
         {
           list: [
             "**Change date…:** one by one or staggered with an offset",
@@ -1217,7 +1222,9 @@ export const HELP_EN: HelpTexts = {
           keys: [
             ["Arrow keys", "Overview/file operations: move through the grid"],
             ["Space / double click", "Mark a file"],
-            ["Ctrl+A", "Mark all files (in file operations and trash: again = clear)"],
+            ["Ctrl+click", "Mark a file or clear its mark"],
+            ["Shift+click", "Mark a range"],
+            ["Ctrl+A", "Mark all files, again = clear"],
             ["→ / ← / Backspace", "Single image: browse"],
             ["Ctrl+Enter", "Save a diary entry"],
             ["Ctrl+V", "Diary editor: paste an image as an attachment"],

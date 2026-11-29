@@ -366,6 +366,8 @@ export default function FileBrowser({
       return next;
     });
     showToast(message);
+    // The timeline behind the overlay (reachable by peeking) reloads at once.
+    onDataChanged?.();
   }
   function handleRemoved(removedPaths: string[], message: string) {
     setAddedPaths((prev) => {
@@ -374,6 +376,7 @@ export default function FileBrowser({
       return next;
     });
     showToast(message);
+    onDataChanged?.();
   }
 
   // Used only by `SingleImageView`'s rotate buttons — it reads rotation
@@ -398,7 +401,21 @@ export default function FileBrowser({
     void invoke("cancel_list_directory", { taskId }).catch(() => {});
   }, []);
 
-  const loadDir = useCallback(async (path?: string, recursive?: boolean) => {
+  // The folder the overview was last showing, per stream.
+  const lastDirKey = `cronostream.lastDir.${projectPath}`;
+  const rememberDir = useCallback(
+    (path: string) => {
+      try {
+        localStorage.setItem(lastDirKey, path);
+      } catch {
+        // not critical — the file manager just opens at the default folder
+      }
+    },
+    [lastDirKey],
+  );
+
+  /// Resolves to `false` only if the folder could not be listed.
+  const loadDir = useCallback(async (path?: string, recursive?: boolean): Promise<boolean> => {
     const generation = ++loadGeneration.current;
     const isStale = () => loadGeneration.current !== generation;
     cancelRunningListing();
@@ -416,6 +433,7 @@ export default function FileBrowser({
       const parent = sep > 0 ? path.slice(0, sep) : sep === 0 && path.length > 1 ? path.slice(0, 1) : null;
       setListingKey(key);
       setListing({ path, parent, entries: [] });
+      rememberDir(path);
       invoke<string[]>("list_added_source_paths")
         .then((added) => {
           if (!isStale()) setAddedPaths(new Set(added));
@@ -430,11 +448,11 @@ export default function FileBrowser({
       };
       try {
         const result = await invoke<DirListing>("list_directory_streamed", { taskId: key, path, onBatch });
-        if (isStale()) return;
+        if (isStale()) return true;
         // Complete; same key, so the grid keeps its selection.
         setListing({ ...result, entries: sortEntries(result.entries, entrySortRef.current) });
       } catch (err) {
-        if (isStale()) return;
+        if (isStale()) return true;
         // The walk's own safety cap (see `fsbrowse::list_dir_recursive`)
         // rejects a too-large subtree with a friendly message instead of a
         // hang — surface that instead of leaving the toggle silently stuck.
@@ -443,30 +461,33 @@ export default function FileBrowser({
       } finally {
         if (runningListing.current === key) runningListing.current = null;
       }
-      return;
+      return true;
     }
 
     setBusy(true);
     try {
       const result = await invoke<DirListing>("list_directory", { path: path ?? null, recursive: recursive ?? false });
-      if (isStale()) return;
+      if (isStale()) return true;
       // Show the folder immediately — filenames are visible right away,
       // thumbnails fill in behind them (see `FileTileGrid`).
       setListingKey(key);
       setListing({ ...result, entries: sortEntries(result.entries, entrySortRef.current) });
+      rememberDir(result.path);
       const added = await invoke<string[]>("list_added_source_paths");
-      if (isStale()) return;
+      if (isStale()) return true;
       setAddedPaths(new Set(added));
     } catch (err) {
-      if (isStale()) return;
+      if (isStale()) return true;
       if (recursive) {
         setSubfolderError(String(err));
         setShowSubfolders(false);
       }
+      return false;
     } finally {
       if (!isStale()) setBusy(false);
     }
-  }, [cancelRunningListing]);
+    return true;
+  }, [cancelRunningListing, rememberDir]);
 
   // Closing the file manager stops a subfolder walk still in progress.
   useEffect(
@@ -477,9 +498,19 @@ export default function FileBrowser({
     [cancelRunningListing],
   );
 
+  // Opens where the file manager was left; a folder that is gone by now
+  // (deleted, drive not connected) falls back to the default one.
   useEffect(() => {
-    loadDir();
-  }, [loadDir]);
+    let saved: string | null = null;
+    try {
+      saved = localStorage.getItem(lastDirKey);
+    } catch {
+      // default folder
+    }
+    void loadDir(saved ?? undefined).then((ok) => {
+      if (!ok && saved) void loadDir();
+    });
+  }, [loadDir, lastDirKey]);
 
   // "Enthaltenden Ordner öffnen": always the system's default file manager,
   // with the file selected there where the platform supports it.
@@ -622,8 +653,8 @@ export default function FileBrowser({
         <div className="file-browser__body">
           {CATEGORY_USES_SIDEBAR[activeCategory] && (
             <div className="file-browser__sidebar">
-              <PathInput onNavigate={(path) => loadDir(path, showSubfolders)} />
-              <FolderTree currentPath={listing?.path ?? null} onNavigate={(path) => loadDir(path, showSubfolders)} />
+              <PathInput onNavigate={(path) => void loadDir(path, showSubfolders)} />
+              <FolderTree currentPath={listing?.path ?? null} onNavigate={(path) => void loadDir(path, showSubfolders)} />
             </div>
           )}
 
@@ -654,7 +685,7 @@ export default function FileBrowser({
               <DiskSearchTab
                 collection={collection}
                 onRevealInFolder={revealInFolder}
-                onNavigate={(path) => loadDir(path, showSubfolders)}
+                onNavigate={(path) => void loadDir(path, showSubfolders)}
                 currentPath={listing?.path ?? null}
                 addedPaths={addedPaths}
                 onRemoved={handleRemoved}
@@ -728,7 +759,7 @@ export default function FileBrowser({
                 focusPath={gridFocusPath}
                 onFocusConsumed={() => setGridFocusPath(null)}
                 onPreviewChange={setGridPreviewEntry}
-                onNavigateFolder={(path) => loadDir(path, showSubfolders)}
+                onNavigateFolder={(path) => void loadDir(path, showSubfolders)}
                 showAlreadyInProjectToggle
                 showKindFilter
                 toolbarLeft={

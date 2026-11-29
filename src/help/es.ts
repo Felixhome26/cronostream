@@ -234,7 +234,7 @@ export const HELP_ES: HelpTexts = {
             "**Ajustes:** todos los ajustes y «Acerca de CronoStream»",
           ],
         },
-        { p: "**✓ Listo** arriba a la derecha cierra la caja de herramientas. La línea de tiempo conserva su zoom y su posición." },
+        { p: "**✓ Listo** arriba a la derecha cierra la caja de herramientas. La línea de tiempo conserva su zoom y su posición. Los archivos añadidos o quitados aparecen o desaparecen al instante en la línea de tiempo, no solo al cerrar." },
       ],
     },
     "kopf-peek": {
@@ -296,7 +296,7 @@ export const HELP_ES: HelpTexts = {
           list: [
             "**Señalar (solo con el activador Hover):** si el puntero se detiene un momento sobre una pila, esta se despliega: arriba la vista previa grande, debajo todos los archivos de la pila en cuadrícula. Al pasar por una ficha pequeña cambia la vista previa.",
             "**Clic (por defecto):** despliega la pila: arriba la vista previa grande, debajo todos los archivos en cuadrícula. Si en los ajustes está elegido «Acercar en la línea de tiempo», el clic acerca en su lugar hasta que la pila se deshace en fichas individuales; si no es posible porque los archivos están demasiado juntos, la pila se despliega.",
-            "**En la pila desplegada:** un clic en una ficha abre la vista de detalle, Ctrl+clic la marca. Esc o un clic en el fondo vacío cierra la pila.",
+            "**En la pila desplegada:** un clic en una ficha abre la vista de detalle, Ctrl+clic la marca, un clic derecho abre el menú de la ficha. Esc o un clic en el fondo vacío cierra la pila.",
           ],
         },
         { p: "El activador, la acción y el freno de zoom se configuran en los ajustes, en **Pilas y zoom**." },
@@ -326,11 +326,12 @@ export const HELP_ES: HelpTexts = {
             "**Abrir en la app predeterminada**",
             "**Mostrar archivo en la carpeta del stream** / **Mostrar archivo en la carpeta de origen** (en gris si el original ya no existe)",
             "En imágenes: **girar 90° a la izquierda/derecha**, **girar 180°**. Solo gira la visualización, el archivo no cambia.",
+            "En fotos, vídeos, archivos PDF y .doc y documentos con vista previa: **Volver a generar la vista previa**. Sustituye la vista previa guardada por una nueva creada a partir del archivo, por ejemplo si una ficha queda vacía.",
             "**Añadir a otro stream**: pone el archivo en la cola de otro stream",
             "**Quitar**: quita el archivo del stream (a la papelera)",
           ],
         },
-        { p: "En las entradas de diario, el menú solo ofrece **Editar** y **Quitar**." },
+        { p: "El menú se abre también en las fichas pequeñas y en la vista previa grande de una pila o un grupo abiertos; la vista sigue abierta. Los adjuntos de una entrada de diario son la excepción. En las entradas de diario, el menú solo ofrece **Editar** y **Quitar**." },
       ],
     },
     "zl-rechtsklick-frei": {
@@ -557,7 +558,7 @@ export const HELP_ES: HelpTexts = {
     "add-uebersicht": {
       title: "La pestaña «Vista general» del explorador",
       blocks: [
-        { p: "A la izquierda se elige una carpeta: con el campo de ruta (**Ir**), los accesos rápidos (carpeta personal, escritorio, imágenes, documentos, descargas) o las unidades. Sus archivos aparecen como fichas a la derecha." },
+        { p: "A la izquierda se elige una carpeta: con el campo de ruta (**Ir**), los accesos rápidos (carpeta personal, escritorio, imágenes, documentos, descargas) o las unidades. Sus archivos aparecen como fichas a la derecha. La próxima vez, el gestor de archivos se abre en la última carpeta mostrada del stream o, si ya no existe, en la predeterminada." },
         {
           list: [
             "**Clic:** muestra el archivo en la vista previa de la derecha. Allí las imágenes se pueden ampliar y girar, y el vídeo y el audio reproducir. El borde de la vista previa se puede arrastrar.",
@@ -565,9 +566,10 @@ export const HELP_ES: HelpTexts = {
             "**Desplazarse hacia dentro de la imagen de la vista previa** (rueda hacia delante) abre el zoom libre, igual que la lupa. Solo reacciona la superficie de la imagen; fuera de ella y con la rueda hacia atrás la vista previa se desplaza como antes. También vale al buscar en el disco.",
             "**Doble clic o barra espaciadora:** marca el archivo para añadirlo (marco dorado con marca de verificación).",
             "**Carpetas:** un clic ofrece marcar toda la carpeta (opcionalmente con subcarpetas), un doble clic la abre.",
-            "**Flechas** para moverse por la cuadrícula, **Ctrl+A** marca todos los archivos que se pueden añadir.",
+            "**Ctrl+clic** (Mac: Cmd+clic) marca un archivo o le quita la marca, **Mayús+clic** marca todo el rango desde el último archivo pulsado.",
+            "**Flechas** para moverse por la cuadrícula, **Ctrl+A** marca todos los archivos que se pueden añadir; un segundo Ctrl+A quita las marcas.",
             "**↑ Carpeta superior**, **Mostrar archivos de subcarpetas**, chips de tipo (fotos, vídeos, audio, documentos), **Ocultar archivos que ya están en el stream** y **Ordenar** (nombre, tamaño, creado, modificado, con flecha de dirección).",
-            "**Clic derecho:** abrir en el programa predeterminado, mostrar carpeta, añadir a otro stream.",
+            "**Clic derecho:** abrir en el programa predeterminado, mostrar carpeta, añadir a otro stream. En los archivos que ya están en el stream, el menú muestra arriba **En el stream con fecha:** con la fecha con la que figuran allí (también en la pestaña «Imagen individual»).",
           ],
         },
         { p: "Los archivos que ya están llevan la banda «Ya en el stream». Bajo cada ficha aparece la fecha que se usaría al añadirla, con su origen entre paréntesis. Los archivos marcados que ya están se pueden quitar de nuevo del stream con **Quitar (N)**. Si **Eliminar la copia de trabajo al quitar** está activado, antes un diálogo pregunta, porque entonces se eliminan definitivamente." },
@@ -577,7 +579,9 @@ export const HELP_ES: HelpTexts = {
       title: "La colección y «Añadir a CronoStream»",
       blocks: [
         { p: "Todo lo marcado, en todas las carpetas y pestañas visitadas, va a una colección común. Se conserva al cambiar de carpeta e incluso al cerrar la app." },
-        { p: "En cuanto hay algo reunido, aparece abajo a la derecha el botón dorado **Añadir a CronoStream** con un contador. Abre la lista de todos los archivos reunidos. Los archivos sueltos se quitan con **Quitar de la lista**. Con las mismas dos casillas de revisión que en la ventana de revisión, **Añadir** los incorpora." },
+        { p: "En cuanto hay algo reunido, aparece abajo a la derecha el botón dorado **Añadir a CronoStream** con un contador. Abre la lista de todos los archivos reunidos, cada uno con su vista previa (sin vista previa: el icono del tipo de archivo). Los archivos sueltos se quitan con **Quitar de la lista**; **Vaciar lista** los quita todos. Los archivos en sí no se modifican." },
+        { p: "Junto a cada archivo aparece la fecha con la que se añadirá, con su origen. Se puede cambiar a mano; **↺** restaura la fecha detectada. Con varios archivos, el campo de arriba y **Aplicar a todos** fijan una fecha común; **Restablecer todo** deshace todos los cambios. Sin cambios se mantiene la fecha detectada." },
+        { p: "Con las mismas dos casillas de revisión que en la ventana de revisión, **Añadir** incorpora los archivos." },
       ],
     },
     "add-einzelbild": {
@@ -738,6 +742,7 @@ export const HELP_ES: HelpTexts = {
             "**Filtros arriba:** campo de texto (busca en el nombre y el contenido), interruptor **Periodo** con **Marca de tiempo en el stream** o **Añadido el** y desde/hasta, chips de tipo.",
             "**Clic:** muestra el archivo en la vista previa de la derecha (anillo blanco cálido).",
             "**Doble clic o barra espaciadora:** lo marca para la acción en lote (anillo rojo). Las flechas mueven por la cuadrícula.",
+            "**Ctrl+clic** (Mac: Cmd+clic) marca un archivo o le quita la marca, **Mayús+clic** marca todo el rango desde el último archivo pulsado.",
             "**Casilla general** arriba a la izquierda o **Ctrl+A:** marcar todos los archivos visibles o desmarcarlo todo. Al lado se muestran la cantidad y el tamaño total.",
           ],
         },
@@ -747,7 +752,7 @@ export const HELP_ES: HelpTexts = {
     "verw-aktionen": {
       title: "El menú Acciones",
       blocks: [
-        { p: "Solo se activa cuando hay algo marcado. Las mismas entradas están en el menú del clic derecho, que además permite girar imágenes." },
+        { p: "Solo se activa cuando hay algo marcado. Las mismas entradas están en el menú del clic derecho, que además permite girar imágenes. Tras ejecutar una acción, los archivos procesados dejan de estar marcados." },
         {
           list: [
             "**Cambiar fecha…:** una a una o escalonadas con desfase",
@@ -1217,7 +1222,9 @@ export const HELP_ES: HelpTexts = {
           keys: [
             ["Flechas", "Vista general/operaciones con archivos: moverse por la cuadrícula"],
             ["Espacio / doble clic", "Marcar un archivo"],
-            ["Ctrl+A", "Marcar todos los archivos (en operaciones con archivos y papelera: otra vez = desmarcar)"],
+            ["Ctrl+clic", "Marcar un archivo o quitarle la marca"],
+            ["Mayús+clic", "Marcar un rango"],
+            ["Ctrl+A", "Marcar todos los archivos; otra vez = desmarcar"],
             ["→ / ← / Retroceso", "Imagen individual: avanzar y retroceder"],
             ["Ctrl+Intro", "Guardar una entrada de diario"],
             ["Ctrl+V", "Editor del diario: pegar una imagen como adjunto"],

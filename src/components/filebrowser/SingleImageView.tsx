@@ -5,6 +5,7 @@ import { useFileDragOut } from "../../hooks/useFileDragOut";
 import { useToast } from "../../ToastContext";
 import RevealInFolderItems from "./RevealInFolderItems";
 import SendToProjectItems from "./SendToProjectItems";
+import StreamDateItem from "./StreamDateItem";
 import type { DirEntryInfo, DirListing, FileDateInfo } from "../../types";
 import type { PickedList } from "../../hooks/usePickedList";
 import FinalReviewModal from "./FinalReviewModal";
@@ -449,6 +450,7 @@ export default function SingleImageView({
             <>
               <div className="file-browser__menu-scrim" onMouseDown={() => setStageMenu(null)} />
               <div className="context-menu" style={{ left: stageMenu.x, top: stageMenu.y }}>
+                {isAlreadyAdded && <StreamDateItem path={current.path} />}
                 {onRevealInFolder && (
                   <RevealInFolderItems path={current.path} onDone={() => setStageMenu(null)} />
                 )}

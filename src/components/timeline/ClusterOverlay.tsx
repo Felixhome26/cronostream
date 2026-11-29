@@ -1,4 +1,4 @@
-import type { Dispatch, ReactNode, SetStateAction } from "react";
+import type { Dispatch, MouseEvent, ReactNode, SetStateAction } from "react";
 import type { ItemInfo } from "../../types";
 import { t, tn } from "../../i18n";
 import { CLUSTER_FILTER_ORDER, LANE_LABEL_KEY, type FileTypeFilter } from "../../utils/timeline/lanes";
@@ -26,6 +26,9 @@ interface Props {
   onToggleSelected: (ids: string[]) => void;
   onOpen: (item: ItemInfo) => void;
   onClose: () => void;
+  /// The tile menu on right-click; not offered for a diary entry's
+  /// attachments, which are no files of the stream.
+  onContextMenu: (item: ItemInfo, ev: MouseEvent) => void;
   gridWrapRef: (el: HTMLDivElement | null) => void;
   onGridScroll: () => void;
   gridHasMore: boolean;
@@ -50,6 +53,7 @@ export default function ClusterOverlay({
   onToggleSelected,
   onOpen,
   onClose,
+  onContextMenu,
   gridWrapRef,
   onGridScroll,
   gridHasMore,
@@ -78,6 +82,9 @@ export default function ClusterOverlay({
             onClick={(ev) => {
               ev.stopPropagation();
               onOpen(heroItem);
+            }}
+            onContextMenu={(ev) => {
+              if (source.kind !== "virtual") onContextMenu(heroItem, ev);
             }}
           >
             {renderThumb(heroItem, true)}
@@ -117,6 +124,9 @@ export default function ClusterOverlay({
                       return;
                     }
                     onOpen(item);
+                  }}
+                  onContextMenu={(ev) => {
+                    if (source.kind !== "virtual") onContextMenu(item, ev);
                   }}
                 >
                   <div className="timeline-tile__thumb">{renderThumb(item, hoverId === item.id)}</div>
