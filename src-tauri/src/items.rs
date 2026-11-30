@@ -106,17 +106,38 @@ pub struct DateCandidates {
     pub filename: Option<String>,
     pub fs_created: Option<String>,
     pub fs_modified: Option<String>,
-    /// "exif" | "filename" | "fs_created" | "fs_modified" — the automatic choice.
+    /// The date inside a video (see `media_date::read_video`): `Some(None)`
+    /// for a video without one, `None` for every other kind, whose date
+    /// inside the file the frontend reads separately (`get_media_dates`).
+    /// Left out of the JSON when `None`, so the frontend can tell "not
+    /// read" (absent) from "has none" (`null`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media: Option<Option<String>>,
+    /// "exif" | "meta" | "filename" | "fs_created" | "fs_modified" — the automatic choice.
     pub auto_source: String,
     pub auto_value: String,
 }
 
+/// Apart from the date in the file name, the date inside a video decides:
+/// Apple's recording date always (it carries its zone and survives
+/// conversion), the container's `creation_time` only while the name does
+/// not carry a date more than a day away from it — re-saved footage carries
+/// the moment of conversion there, and the name usually still the capture.
+fn video_date_is_automatic(dates: &crate::media_date::ContainerDates, filename: &Option<String>) -> bool {
+    if dates.apple.is_some() {
+        return true;
+    }
+    let Some(created) = dates.created else { return false };
+    let named = filename.as_deref().and_then(|name| chrono::DateTime::parse_from_rfc3339(name).ok());
+    named.is_none_or(|named| (named - created).num_seconds().abs() <= 24 * 60 * 60)
+}
+
 /// Collects all date candidates for a file and applies the documented
-/// priority to pick a default: embedded metadata first (EXIF, images only —
-/// video container timestamps were measured against this library and found
-/// to be the time the *file* was written, which for converted footage is
-/// not the capture at all), then the timestamp in the filename, then the
-/// filesystem dates.
+/// priority to pick a default: a WhatsApp name first, then embedded
+/// metadata (EXIF for images, the send time for mails, the date inside the
+/// file for videos — see `video_date_is_automatic` for its exception), then
+/// the timestamp in the filename, then the filesystem dates. The date inside
+/// recordings and documents stays an extra choice, read separately.
 ///
 /// If the creation date lies *after* the modification date, the file was
 /// evidently copied in later (e.g. moved from another drive) — the
@@ -127,6 +148,18 @@ pub fn compute_date_candidates(
     kind: FileKind,
     fs_created: &Option<String>,
     fs_modified: &Option<String>,
+) -> DateCandidates {
+    candidates_for(path, kind, fs_created, fs_modified, true)
+}
+
+/// `read_video`: false where the automatic choice is not needed (a date the
+/// user already picked), which saves the container read.
+fn candidates_for(
+    path: &Path,
+    kind: FileKind,
+    fs_created: &Option<String>,
+    fs_modified: &Option<String>,
+    read_video: bool,
 ) -> DateCandidates {
     // WhatsApp strips EXIF and the name carries the send date — that date
     // is the one the file belongs under, so it outranks everything else.
@@ -146,10 +179,19 @@ pub fn compute_date_candidates(
 
     let filename = crate::filename_date::read_from_filename(path);
 
+    let video = (kind == FileKind::Video && read_video).then(|| crate::media_date::read_video(path));
+    let media = video.map(|dates| dates.best().map(|dt| dt.to_rfc3339()));
+    let automatic_media = match (&video, &media) {
+        (Some(dates), Some(Some(value))) if video_date_is_automatic(dates, &filename) => Some(value.clone()),
+        _ => None,
+    };
+
     let (auto_value, auto_source) = if let Some(whatsapp_dt) = &whatsapp {
         (whatsapp_dt.clone(), "filename")
     } else if let Some(exif_dt) = &exif {
         (exif_dt.clone(), "exif")
+    } else if let Some(media_dt) = automatic_media {
+        (media_dt, "meta")
     } else if let Some(name_dt) = &filename {
         (name_dt.clone(), "filename")
     } else if let (Some(created), Some(modified)) = (fs_created, fs_modified) {
@@ -171,6 +213,7 @@ pub fn compute_date_candidates(
         filename,
         fs_created: fs_created.clone(),
         fs_modified: fs_modified.clone(),
+        media,
         auto_source: auto_source.to_string(),
         auto_value,
     }
@@ -358,6 +401,7 @@ fn make_thumbnail(
     video_frame_percent: f64,
 ) -> Result<Option<PathBuf>, String> {
     let thumbnail_path: Option<PathBuf> = match kind {
+        FileKind::Image if fsbrowse::is_heic(source_path) => None,
         FileKind::Image => {
             let dest = thumbnails_dir.join(format!("{short_id}.jpg"));
             preview::store_image_thumbnail(source_path, &dest)?;
@@ -440,7 +484,7 @@ fn prepare_item_unguarded(
         .ok_or(crate::i18n::tr("Ungültiger Dateiname"))?;
 
     let (fs_created, fs_modified) = fs_times(source_path);
-    let candidates = compute_date_candidates(source_path, kind, &fs_created, &fs_modified);
+    let candidates = candidates_for(source_path, kind, &fs_created, &fs_modified, date_override.is_none());
     let (resolved_timestamp, timestamp_source) =
         date_override.unwrap_or_else(|| (candidates.auto_value.clone(), candidates.auto_source.clone()));
     let file_size_bytes = std::fs::metadata(source_path).ok().map(|m| m.len());

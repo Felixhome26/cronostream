@@ -278,7 +278,7 @@ export const HELP_ES: HelpTexts = {
       blocks: [
         {
           list: [
-            "**Imágenes y vídeos:** miniatura; al pasar el ratón, la fecha.",
+            "**Imágenes y vídeos:** miniatura; al pasar el ratón, la fecha. Las fotos de iPhone (HEIC/HEIF) todavía no tienen vista previa y muestran un marcador; la vista de detalle lo indica y ofrece **Abrir en la app predeterminada**.",
             "**Documentos y PDF:** primero un símbolo; al pasar el ratón, la vista previa de la página.",
             "**Audio:** imagen de audio con el nombre del archivo.",
             "**Correos:** símbolo de sobre con remitente y fecha; al pasar el ratón, remitente y destinatario.",
@@ -326,7 +326,7 @@ export const HELP_ES: HelpTexts = {
             "**Abrir en la app predeterminada**",
             "**Mostrar archivo en la carpeta del stream** / **Mostrar archivo en la carpeta de origen** (en gris si el original ya no existe)",
             "En imágenes: **girar 90° a la izquierda/derecha**, **girar 180°**. Solo gira la visualización, el archivo no cambia.",
-            "En fotos, vídeos, archivos PDF y .doc y documentos con vista previa: **Volver a generar la vista previa**. Sustituye la vista previa guardada por una nueva creada a partir del archivo, por ejemplo si una ficha queda vacía.",
+            "En fotos (salvo HEIC/HEIF), vídeos, archivos PDF y .doc y documentos con vista previa: **Volver a generar la vista previa**. Sustituye la vista previa guardada por una nueva creada a partir del archivo, por ejemplo si una ficha queda vacía.",
             "**Añadir a otro stream**: pone el archivo en la cola de otro stream",
             "**Quitar**: quita el archivo del stream (a la papelera)",
           ],
@@ -652,12 +652,13 @@ export const HELP_ES: HelpTexts = {
         {
           steps: [
             "Nombre de archivo de WhatsApp (p. ej. «IMG-20190612-WA0001»)",
-            "Metadatos incrustados: hora de captura (EXIF) en fotos, fecha de envío en correos",
+            "Metadatos incrustados: hora de captura (EXIF) en fotos, también HEIC/HEIF, fecha de envío en correos y, en vídeos, la fecha dentro del archivo de vídeo (la excepción, más abajo)",
             "Fecha en el nombre del archivo (p. ej. «20150207_150541»)",
             "Sistema de archivos: la fecha de creación, salvo que sea posterior a la de modificación; entonces el archivo se copió evidentemente más tarde y vale la de modificación.",
           ],
         },
-        { p: "Además, pero nunca de forma automática: **Fecha dentro del archivo**. Los vídeos y las grabaciones de sonido suelen llevar su fecha de grabación (los vídeos de iPhone incluso con zona horaria), los PDF y los archivos de Word, Excel, PowerPoint o LibreOffice su fecha de creación. En la ventana de revisión aparece como otra opción en cuanto se ha leído en segundo plano; en la selección de fecha bajo una ficha, en cuanto el puntero se sitúa sobre ella. Marcar y añadir nunca esperan por ella. También entra en el encargo a la IA. En archivos convertidos o guardados de nuevo a menudo es solo el momento de esa edición; por eso la aplicación nunca la elige por sí sola." },
+        { p: "**Vídeos:** se lee la fecha dentro del archivo, primero la fecha de grabación de los dispositivos Apple (con zona horaria) y, si no, el momento de creación del archivo de vídeo. Los valores sin sentido como 1904, 1970 o una fecha futura no cuentan. Si una fecha en el nombre del archivo difiere en más de un día del momento de creación, gana el nombre, porque los vídeos convertidos o guardados de nuevo suelen llevar el momento de esa edición. La fecha de grabación de Apple sigue yendo primero y los nombres de WhatsApp ganan siempre. En formatos distintos de MP4, MOV, M4V y 3GP puede aparecer brevemente un indicador de carga al marcar. Los vídeos añadidos antes conservan su fecha." },
+        { p: "Además, pero nunca de forma automática: **Fecha dentro del archivo** en grabaciones de sonido y documentos. Las grabaciones de sonido suelen llevar su fecha de grabación, los PDF y los archivos de Word, Excel, PowerPoint o LibreOffice su fecha de creación. En la ventana de revisión aparece como otra opción en cuanto se ha leído en segundo plano; en la selección de fecha bajo una ficha, en cuanto el puntero se sitúa sobre ella. Marcar y añadir nunca esperan por ella. También entra en el encargo a la IA. En archivos convertidos o guardados de nuevo a menudo es solo el momento de esa edición; por eso la aplicación nunca la elige por sí sola." },
         { p: "El origen se ve en la ventana de revisión, bajo las fichas del explorador y como etiqueta en la vista de detalle. Las fechas propias, las de la IA y las grabaciones llevan «Fecha propia», «De la IA» y «Grabado»." },
       ],
     },
@@ -793,6 +794,7 @@ export const HELP_ES: HelpTexts = {
           list: [
             "Dos fotos del mismo minuto reciben «- 2», «- 3» … al final.",
             "Las fotos giradas en CronoStream se guardan ya giradas.",
+            "Las fotos HEIC/HEIF se copian sin cambios y sin girar.",
             "Los vídeos y documentos se omiten; se indica antes.",
             "Exportar de nuevo a la misma carpeta reemplaza los archivos en lugar de duplicarlos.",
           ],
@@ -1287,8 +1289,8 @@ export const HELP_ES: HelpTexts = {
       blocks: [
         {
           list: [
-            "**Imágenes:** JPG, PNG, GIF, BMP, WebP, TIFF",
-            "**Vídeos:** MP4, MOV, MKV, WebM, AVI, WMV, FLV, 3GP, MPG",
+            "**Imágenes:** JPG, PNG, GIF, BMP, WebP, TIFF, HEIC/HEIF (aún sin vista previa)",
+            "**Vídeos:** MP4, MOV, M4V, MKV, WebM, AVI, WMV, FLV, 3GP, MPG",
             "**Audio:** MP3, WAV, M4A, FLAC, OGG, AAC, WMA, AIFF",
             "**Documentos:** PDF, DOCX, DOC, ODT, RTF, TXT (también en ANSI y UTF-16), CSV, XLS, XLSX, con búsqueda de texto",
             "**Correos:** EML y MSG de Outlook, con adjuntos y búsqueda de texto",

@@ -236,3 +236,61 @@ mod tests {
         let _ = chrono::Local.timestamp_opt(0, 0);
     }
 }
+
+#[cfg(test)]
+mod heic_tests {
+    fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(body);
+        out
+    }
+
+    /// The smallest HEIF file with an EXIF item: what an iPhone photo looks
+    /// like to the date reader, without any picture data.
+    fn heic_with_date(date: &str, offset: &str) -> Vec<u8> {
+        // TIFF block: IFD0 -> Exif IFD with DateTimeOriginal and OffsetTimeOriginal.
+        let mut tiff = b"MM\0*\0\0\0\x08".to_vec();
+        let entry = |tag: u16, kind: u16, count: u32, value: u32| {
+            let mut e = tag.to_be_bytes().to_vec();
+            e.extend(kind.to_be_bytes());
+            e.extend(count.to_be_bytes());
+            e.extend(value.to_be_bytes());
+            e
+        };
+        tiff.extend(1u16.to_be_bytes());
+        tiff.extend(entry(0x8769, 4, 1, 26));
+        tiff.extend(0u32.to_be_bytes());
+        tiff.extend(2u16.to_be_bytes());
+        tiff.extend(entry(0x9003, 2, 20, 56));
+        tiff.extend(entry(0x9011, 2, 7, 76));
+        tiff.extend(0u32.to_be_bytes());
+        tiff.extend(format!("{date}\0{offset}\0").bytes());
+        let mut item = 0u32.to_be_bytes().to_vec();
+        item.extend(tiff);
+
+        let ftyp = boxed(b"ftyp", b"heic\0\0\0\0mif1heic");
+        let infe = boxed(b"infe", b"\x02\0\0\0\0\x01\0\0Exif\0");
+        let iinf = boxed(b"iinf", &[&[0, 0, 0, 0, 0, 1][..], &infe].concat());
+        let meta = |at: u32| {
+            let mut iloc = vec![0, 0, 0, 0, 0x44, 0, 0, 1, 0, 1, 0, 0, 0, 1];
+            iloc.extend(at.to_be_bytes());
+            iloc.extend((item.len() as u32).to_be_bytes());
+            boxed(b"meta", &[&[0, 0, 0, 0][..], &iinf, &boxed(b"iloc", &iloc)].concat())
+        };
+        let at = (ftyp.len() + meta(0).len() + 8) as u32;
+        [ftyp.clone(), meta(at), boxed(b"mdat", &item)].concat()
+    }
+
+    #[test]
+    fn heic_counts_as_photo_and_is_dated_from_its_exif() {
+        let path = std::env::temp_dir().join(format!("cronostream-heic-{}.HEIC", uuid::Uuid::new_v4()));
+        std::fs::write(&path, heic_with_date("2019:06:12 14:23:01", "+02:00")).unwrap();
+        let kind = crate::fsbrowse::classify(&path);
+        let dates = crate::items::compute_date_candidates(&path, kind, &None, &None);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(kind, crate::fsbrowse::FileKind::Image);
+        assert_eq!(dates.auto_source, "exif");
+        assert_eq!(dates.auto_value, "2019-06-12T14:23:01+02:00");
+    }
+}

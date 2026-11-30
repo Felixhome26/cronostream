@@ -911,6 +911,8 @@ pub(crate) fn mime_for(path: &Path) -> &'static str {
         Some("gif") => "image/gif",
         Some("bmp") => "image/bmp",
         Some("webp") => "image/webp",
+        Some("heic") => "image/heic",
+        Some("heif") => "image/heif",
         Some("tif") | Some("tiff") => "image/tiff",
         Some("mp3") => "audio/mpeg",
         Some("wav") => "audio/wav",

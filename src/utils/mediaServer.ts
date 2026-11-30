@@ -50,6 +50,12 @@ export function canWebviewDecode(path: string): boolean {
   return WEBVIEW_DECODABLE_EXTS.has(path.split(".").pop()?.toLowerCase() ?? "");
 }
 
+/// iPhone photos (HEIC/HEIF): stored and dated like any photo, but neither
+/// the webview nor Rust can decode them, so they get a placeholder.
+export function isUnshownPhoto(path: string): boolean {
+  return /\.(heic|heif)$/i.test(path);
+}
+
 /// The original file's URL, resolved only once WebKit has actually decoded
 /// it — so a caller can swap it in exactly like the Rust-generated rendition
 /// it replaces, without a blank frame in between.

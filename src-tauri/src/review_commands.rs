@@ -33,6 +33,9 @@ pub struct FileDateInfo {
     pub filename: Option<String>,
     pub fs_created: Option<String>,
     pub fs_modified: Option<String>,
+    /// Videos only, see `items::DateCandidates::media`; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media: Option<Option<String>>,
     pub auto_source: String,
     pub auto_value: String,
     pub can_add: bool,
@@ -63,6 +66,7 @@ fn build_file_date_info(path: &Path) -> Result<FileDateInfo, String> {
         filename: candidates.filename,
         fs_created: candidates.fs_created,
         fs_modified: candidates.fs_modified,
+        media: candidates.media,
         auto_source: candidates.auto_source,
         auto_value: candidates.auto_value,
         can_add: fsbrowse::can_add(path, kind),
@@ -130,12 +134,14 @@ pub struct MediaDate {
     pub value: Option<String>,
 }
 
-/// The creation date inside each video, recording or document (see
-/// `media_date`), apart from `get_date_candidates`: it needs an ffprobe run
-/// or a document read per file, and is only ever an extra choice, never the
-/// automatic one. Marking, the drop box and adding therefore never wait for
-/// it; the frontend asks for it only where the choice is about to be shown,
-/// a few paths at a time. Paths of other kinds come back with no value.
+/// The creation date inside each recording or document (see `media_date`),
+/// apart from `get_date_candidates`: it needs an ffprobe run or a document
+/// read per file, and is only ever an extra choice, never the automatic one.
+/// Marking, the drop box and adding therefore never wait for it; the
+/// frontend asks for it only where the choice is about to be shown, a few
+/// paths at a time. Videos already bring theirs with `get_date_candidates`,
+/// where it is the automatic choice. Paths of other kinds come back with no
+/// value.
 #[tauri::command]
 pub async fn get_media_dates(paths: Vec<String>) -> Result<Vec<MediaDate>, String> {
     tauri::async_runtime::spawn_blocking(move || {

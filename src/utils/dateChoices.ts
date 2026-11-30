@@ -90,8 +90,9 @@ const mediaRequested = new Set<string>();
 
 /// Reads the date inside the file for the dropdowns of `paths`, in the
 /// background. Called only when a dropdown is about to be used (hover,
-/// focus): marking, the drop box and adding never wait for it, since that
-/// date is never the automatic choice anyway.
+/// focus): marking, the drop box and adding never wait for it, since for
+/// recordings and documents that date is never the automatic choice. Videos
+/// already have theirs from `get_date_candidates` and are skipped here.
 export function ensureMediaDates(paths: string[]) {
   const fresh = paths.filter((p) => {
     const info = infos.get(p);

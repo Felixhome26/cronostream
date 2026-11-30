@@ -343,8 +343,9 @@ fn resolve_entries(
             Some(ResolvedEntry {
                 id: entry.id.clone(),
                 base_name: sanitize_base_name(&entry.base_name),
+                // HEIC can't be decoded, so it is exported unchanged.
+                rotation: if crate::fsbrowse::is_heic(Path::new(&stored_path)) { 0 } else { rotation },
                 stored_path,
-                rotation,
                 previous_file_name: previous.get(&entry.id).cloned(),
             })
         })

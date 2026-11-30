@@ -116,7 +116,8 @@ export interface AddItemsProgress {
 /// `auto_value` are what the backend's priority chain picked — the review
 /// screen preselects that and lets the user switch to another candidate.
 /// "meta": the creation date inside a video, recording or document (see
-/// `media_date.rs`) — offered as a choice, never picked automatically.
+/// `media_date.rs`) — the automatic choice for videos (apart from a
+/// contradicting date in the file name), only offered for the others.
 export type DateSource = "exif" | "meta" | "filename" | "fs_created" | "fs_modified" | "manual" | "recording";
 
 export interface FileDateInfo {
@@ -128,8 +129,9 @@ export interface FileDateInfo {
   fs_modified: string | null;
   /// The timestamp the filename itself carries, where it has one.
   filename: string | null;
-  /// The creation date inside a video, recording or document, if it has one.
-  /// Not part of `get_date_candidates`: read separately and only where the
+  /// The creation date inside a video, recording or document, if it has one
+  /// (`null`: has none). Videos bring it with `get_date_candidates`; for
+  /// recordings and documents it is read separately and only where the
   /// choice is shown (`get_media_dates`), so absent until then.
   media?: string | null;
   auto_source: DateSource;

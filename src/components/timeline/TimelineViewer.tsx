@@ -3,6 +3,7 @@ import type { CSSProperties, MouseEvent as ReactMouseEvent, WheelEvent as ReactW
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { ItemInfo, ViewerNavType } from "../../types";
 import { t, timestampSourceLabel } from "../../i18n";
+import { isUnshownPhoto } from "../../utils/mediaServer";
 import type { useFileDragOut } from "../../hooks/useFileDragOut";
 import {
   buildEmailSrcDoc,
@@ -299,7 +300,22 @@ export default function TimelineViewer({
               ✕
             </button>
             <div className="viewer-card__media" {...dragOut} onContextMenu={(ev) => onContextMenu(item, ev)} onWheel={freed.onWheel}>
-              {item.file_type === "image" &&
+              {item.file_type === "image" && isUnshownPhoto(item.stored_path) ? (
+                <div className="viewer-card__external-stack">
+                  <span className="timeline-tile__icon timeline-tile__icon--large">🖼️</span>
+                  <span className="viewer-card__text-empty">{t("timeline.noHeicPreview")}</span>
+                  <button
+                    type="button"
+                    className="btn btn--primary viewer-card__open-external"
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      onOpenExternally(item);
+                    }}
+                  >
+                    {t("timeline.openExternally")}
+                  </button>
+                </div>
+              ) : item.file_type === "image" &&
                 (dataUrl ? (
                   <RotatedImage src={dataUrl} alt="" rotation={item.rotation} itemKey={item.id} onNaturalSize={freed.onNaturalSize} />
                 ) : (

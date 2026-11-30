@@ -8,7 +8,7 @@ import { readClipboardImage, type ClipboardImage } from "../utils/clipboardImage
 import { formatDateTime, fromDatetimeLocalValue, toDatetimeLocalValue } from "../utils/datetime";
 import { suppressGlobalFileDrops } from "../utils/dropSuppression";
 import { dropProblem, onFileDrop } from "../utils/fileDrop";
-import { mediaUrl } from "../utils/mediaServer";
+import { isUnshownPhoto, mediaUrl } from "../utils/mediaServer";
 import SegmentedDateTimeInput from "./SegmentedDateTimeInput";
 
 interface PendingAttachment {
@@ -104,7 +104,7 @@ export default function DiaryDialog({ entry, initialTimestamp, initialImage, sta
         setExisting(list);
         const urls: Record<string, string> = {};
         for (const att of list) {
-          if (att.file_type === "image") urls[att.id] = await mediaUrl(att.stored_path);
+          if (att.file_type === "image" && !isUnshownPhoto(att.stored_path)) urls[att.id] = await mediaUrl(att.stored_path);
         }
         if (!cancelled) setExistingUrls(urls);
       })

@@ -22,7 +22,7 @@ import type {
   ViewerNavType,
 } from "../types";
 import { currentLanguage, t, type Language, tn } from "../i18n";
-import { canWebviewDecode, decodedOriginalUrl, fileUrl, loadMediaServerInfo, mediaUrl, type MediaServerInfo } from "../utils/mediaServer";
+import { canWebviewDecode, decodedOriginalUrl, fileUrl, isUnshownPhoto, loadMediaServerInfo, mediaUrl, type MediaServerInfo } from "../utils/mediaServer";
 import WildcardIcon from "./WildcardIcon";
 import { useFileDragOut } from "../hooks/useFileDragOut";
 import { useWindowKeydown } from "../hooks/useWindowKeydown";
@@ -1149,7 +1149,7 @@ export default function Timeline({
       map[item.id] = fileUrl(mediaServer, item.thumbnail_path) + (version ? `&v=${version}` : "");
     }
     for (const item of virtualItems) {
-      if (item.file_type === "image") map[item.id] = fileUrl(mediaServer, item.stored_path);
+      if (item.file_type === "image" && !isUnshownPhoto(item.stored_path)) map[item.id] = fileUrl(mediaServer, item.stored_path);
     }
     return map;
   }, [items, virtualItems, mediaServer]);
@@ -3811,6 +3811,7 @@ export default function Timeline({
         />
       );
     }
+    if (item.file_type === "image") return <span className="timeline-tile__icon">🖼️</span>;
     if (item.file_type === "audio") return <img src="/audio2.jpeg" alt="" />;
     if (item.file_type === "video") return <span className="timeline-tile__icon">🎬</span>;
     if (item.file_type === "other") return <WildcardIcon />;
@@ -4896,6 +4897,8 @@ export default function Timeline({
                             : undefined
                         }
                       />
+                    ) : item.file_type === "image" ? (
+                      <span className="timeline-tile__icon">🖼️</span>
                     ) : item.file_type === "audio" ? (
                       <img src="/audio2.jpeg" alt="" />
                     ) : item.file_type === "video" ? (

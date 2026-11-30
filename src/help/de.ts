@@ -279,7 +279,7 @@ export const HELP_DE: HelpTexts = {
       blocks: [
         {
           list: [
-            "**Bilder und Videos:** Vorschaubild, beim Darüberfahren das Datum.",
+            "**Bilder und Videos:** Vorschaubild, beim Darüberfahren das Datum. iPhone-Fotos (HEIC/HEIF) haben noch keine Vorschau und zeigen einen Platzhalter; die Detailansicht weist darauf hin und bietet **In Standard-App öffnen**.",
             "**Dokumente und PDFs:** zunächst ein Symbol, beim Darüberfahren die Seitenvorschau.",
             "**Audio:** Audio-Bild mit Dateinamen.",
             "**E-Mails:** Brief-Symbol mit Absender und Datum, beim Darüberfahren Absender und Empfänger.",
@@ -327,7 +327,7 @@ export const HELP_DE: HelpTexts = {
             "**In Standard-App öffnen**",
             "**Datei im Stream-Ordner anzeigen** / **Datei im Quellordner anzeigen** (ausgegraut, wenn das Original nicht mehr existiert)",
             "Bei Bildern: **90° nach links/rechts drehen**, **180° drehen**. Das dreht nur die Anzeige, die Datei bleibt unverändert.",
-            "Bei Fotos, Videos, PDF- und .doc-Dateien sowie Dokumenten mit Vorschaubild: **Vorschau neu erzeugen**. Das ersetzt das gespeicherte Vorschaubild durch ein neues aus der Datei, etwa wenn eine Kachel leer bleibt.",
+            "Bei Fotos (außer HEIC/HEIF), Videos, PDF- und .doc-Dateien sowie Dokumenten mit Vorschaubild: **Vorschau neu erzeugen**. Das ersetzt das gespeicherte Vorschaubild durch ein neues aus der Datei, etwa wenn eine Kachel leer bleibt.",
             "**In anderen Stream einfügen**: legt die Datei auf die Warteliste eines anderen Streams",
             "**Entfernen**: nimmt die Datei aus dem Stream (in den Papierkorb)",
           ],
@@ -653,12 +653,13 @@ export const HELP_DE: HelpTexts = {
         {
           steps: [
             "WhatsApp-Dateiname (z. B. „IMG-20190612-WA0001“)",
-            "Eingebettete Metadaten: Aufnahmezeit (EXIF) bei Fotos, Sendedatum bei E-Mails",
+            "Eingebettete Metadaten: Aufnahmezeit (EXIF) bei Fotos, auch HEIC/HEIF, Sendedatum bei E-Mails, bei Videos das Datum in der Videodatei (Ausnahme siehe unten)",
             "Datum im Dateinamen (z. B. „20150207_150541“)",
             "Dateisystem: das Erstelldatum, außer es liegt nach dem Änderungsdatum. Dann gilt das Änderungsdatum, denn die Datei wurde offenbar später kopiert.",
           ],
         },
-        { p: "Zusätzlich, aber nie automatisch: **Datum in der Datei**. Videos und Tonaufnahmen tragen oft ihr Aufnahmedatum in sich (bei iPhone-Videos samt Zeitzone), PDFs und Word-, Excel-, PowerPoint- oder LibreOffice-Dateien ihr Erstelldatum. Im Prüffenster erscheint es als weitere Wahl, sobald es im Hintergrund gelesen ist; in der Datumsauswahl unter einer Kachel, sobald der Mauszeiger darauf zeigt. Markieren und Einfügen warten nie darauf. Es geht auch in den KI-Auftrag ein. Bei umgewandelten oder neu gespeicherten Dateien ist es oft nur der Zeitpunkt dieser Bearbeitung, deshalb wählt die App es nicht selbst." },
+        { p: "**Videos:** Gelesen wird das Datum in der Datei, zuerst das Aufnahmedatum von Apple-Geräten (samt Zeitzone), sonst der Erstellzeitpunkt der Videodatei. Unsinnige Werte wie 1904, 1970 oder ein Datum in der Zukunft zählen nicht. Liegt ein Datum im Dateinamen mehr als einen Tag vom Erstellzeitpunkt entfernt, gewinnt der Dateiname, denn umgewandelte oder neu gespeicherte Videos tragen oft den Zeitpunkt der Bearbeitung. Das Apple-Aufnahmedatum bleibt davor, WhatsApp-Namen gewinnen immer. Bei anderen Formaten als MP4, MOV, M4V und 3GP erscheint beim Markieren mitunter kurz ein Spinner. Schon früher hinzugefügte Videos behalten ihr Datum." },
+        { p: "Zusätzlich, aber nie automatisch: **Datum in der Datei** bei Tonaufnahmen und Dokumenten. Tonaufnahmen tragen oft ihr Aufnahmedatum in sich, PDFs und Word-, Excel-, PowerPoint- oder LibreOffice-Dateien ihr Erstelldatum. Im Prüffenster erscheint es als weitere Wahl, sobald es im Hintergrund gelesen ist; in der Datumsauswahl unter einer Kachel, sobald der Mauszeiger darauf zeigt. Markieren und Einfügen warten nie darauf. Es geht auch in den KI-Auftrag ein. Bei umgewandelten oder neu gespeicherten Dateien ist es oft nur der Zeitpunkt dieser Bearbeitung, deshalb wählt die App es nicht selbst." },
         { p: "Die Quelle steht im Prüffenster, unter den Kacheln im Dateibrowser und als Abzeichen in der Detailansicht. Eigene Daten, KI-Daten und Aufnahmen tragen „Eigenes Datum“, „Von KI übernommen“ bzw. „Aufgenommen“." },
       ],
     },
@@ -794,6 +795,7 @@ export const HELP_DE: HelpTexts = {
           list: [
             "Zwei Fotos in derselben Minute bekommen „- 2“, „- 3“ … angehängt.",
             "In CronoStream gedrehte Fotos werden gedreht gespeichert.",
+            "HEIC/HEIF-Fotos werden unverändert und ungedreht kopiert.",
             "Videos und Dokumente werden übersprungen, das wird vorher angezeigt.",
             "Ein erneuter Export in denselben Ordner ersetzt die Dateien, statt sie zu verdoppeln.",
           ],
@@ -1288,8 +1290,8 @@ export const HELP_DE: HelpTexts = {
       blocks: [
         {
           list: [
-            "**Bilder:** JPG, PNG, GIF, BMP, WebP, TIFF",
-            "**Videos:** MP4, MOV, MKV, WebM, AVI, WMV, FLV, 3GP, MPG",
+            "**Bilder:** JPG, PNG, GIF, BMP, WebP, TIFF, HEIC/HEIF (noch ohne Vorschau)",
+            "**Videos:** MP4, MOV, M4V, MKV, WebM, AVI, WMV, FLV, 3GP, MPG",
             "**Audio:** MP3, WAV, M4A, FLAC, OGG, AAC, WMA, AIFF",
             "**Dokumente:** PDF, DOCX, DOC, ODT, RTF, TXT (auch in ANSI und UTF-16), CSV, XLS, XLSX, mit Textsuche",
             "**E-Mails:** EML und Outlook-MSG, mit Anhängen und Textsuche",

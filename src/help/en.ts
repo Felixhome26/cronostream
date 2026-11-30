@@ -278,7 +278,7 @@ export const HELP_EN: HelpTexts = {
       blocks: [
         {
           list: [
-            "**Images and videos:** thumbnail, the date on hover.",
+            "**Images and videos:** thumbnail, the date on hover. iPhone photos (HEIC/HEIF) have no preview yet and show a placeholder; the detail view says so and offers **Open in default app**.",
             "**Documents and PDFs:** an icon at first, the page preview on hover.",
             "**Audio:** audio image with the file name.",
             "**Emails:** envelope icon with sender and date, sender and recipient on hover.",
@@ -326,7 +326,7 @@ export const HELP_EN: HelpTexts = {
             "**Open in default app**",
             "**Show file in stream folder** / **Show file in source folder** (grayed out if the original no longer exists)",
             "For images: **Rotate 90° left/right**, **Rotate 180°**. This only rotates the display, the file stays unchanged.",
-            "For photos, videos, PDF and .doc files and documents with a preview image: **Regenerate preview**. This replaces the stored preview image with a new one made from the file, for instance if a tile stays empty.",
+            "For photos (except HEIC/HEIF), videos, PDF and .doc files and documents with a preview image: **Regenerate preview**. This replaces the stored preview image with a new one made from the file, for instance if a tile stays empty.",
             "**Add to another stream**: puts the file in another stream's queue",
             "**Remove**: takes the file out of the stream (into the trash)",
           ],
@@ -652,12 +652,13 @@ export const HELP_EN: HelpTexts = {
         {
           steps: [
             "WhatsApp file name (e.g. “IMG-20190612-WA0001”)",
-            "Embedded metadata: capture time (EXIF) for photos, sent date for emails",
+            "Embedded metadata: capture time (EXIF) for photos, including HEIC/HEIF, sent date for emails, for videos the date inside the video file (for the exception see below)",
             "Date in the file name (e.g. “20150207_150541”)",
             "File system: the creation date, unless it is later than the modification date – then the file was evidently copied later, and the modification date is used.",
           ],
         },
-        { p: "In addition, but never automatically: **Date inside the file**. Videos and sound recordings often carry their recording date (iPhone videos including the time zone), PDFs and Word, Excel, PowerPoint or LibreOffice files their creation date. In the review window it appears as a further choice once it has been read in the background; in the date choice under a tile, as soon as the pointer rests on it. Marking and adding never wait for it. It is also part of the AI request. For converted or re-saved files it is often just the time of that edit, which is why the app never picks it on its own." },
+        { p: "**Videos:** The date inside the file is read, first the recording date of Apple devices (including the time zone), otherwise the creation time of the video file. Implausible values such as 1904, 1970 or a date in the future don't count. If a date in the file name is more than a day away from the creation time, the file name wins, because converted or re-saved videos often carry the time of that edit. The Apple recording date still comes first, and WhatsApp names always win. For formats other than MP4, MOV, M4V and 3GP, a spinner may appear briefly while marking. Videos added earlier keep their date." },
+        { p: "In addition, but never automatically: **Date inside the file** for sound recordings and documents. Sound recordings often carry their recording date, PDFs and Word, Excel, PowerPoint or LibreOffice files their creation date. In the review window it appears as a further choice once it has been read in the background; in the date choice under a tile, as soon as the pointer rests on it. Marking and adding never wait for it. It is also part of the AI request. For converted or re-saved files it is often just the time of that edit, which is why the app never picks it on its own." },
         { p: "The source is shown in the review window, under the tiles in the file browser and as a badge in the detail view. Custom dates, AI dates and recordings are labelled “Custom date”, “From AI” and “Recorded”." },
       ],
     },
@@ -793,6 +794,7 @@ export const HELP_EN: HelpTexts = {
           list: [
             "Two photos in the same minute get “- 2”, “- 3” … appended.",
             "Photos rotated in CronoStream are saved rotated.",
+            "HEIC/HEIF photos are copied unchanged and unrotated.",
             "Videos and documents are skipped; this is shown beforehand.",
             "Exporting again into the same folder replaces the files instead of duplicating them.",
           ],
@@ -1287,8 +1289,8 @@ export const HELP_EN: HelpTexts = {
       blocks: [
         {
           list: [
-            "**Images:** JPG, PNG, GIF, BMP, WebP, TIFF",
-            "**Videos:** MP4, MOV, MKV, WebM, AVI, WMV, FLV, 3GP, MPG",
+            "**Images:** JPG, PNG, GIF, BMP, WebP, TIFF, HEIC/HEIF (no preview yet)",
+            "**Videos:** MP4, MOV, M4V, MKV, WebM, AVI, WMV, FLV, 3GP, MPG",
             "**Audio:** MP3, WAV, M4A, FLAC, OGG, AAC, WMA, AIFF",
             "**Documents:** PDF, DOCX, DOC, ODT, RTF, TXT (also in ANSI and UTF-16), CSV, XLS, XLSX, with text search",
             "**Emails:** EML and Outlook MSG, with attachments and text search",

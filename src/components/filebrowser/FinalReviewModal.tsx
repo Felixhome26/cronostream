@@ -68,18 +68,20 @@ export default function FinalReviewModal({ items, onClose, onInserted, onDuplica
   const [skipped, setSkipped] = useState<{ path: string; reason: string }[]>([]);
   const { startOperation, finishOperation } = useProgress();
   const showToast = useToast();
-  // The date inside each video, recording and document, read in the
-  // background once the screen is open, a few files at a time; its choice
-  // appears per row as soon as it is known. Nothing here waits for it: it
-  // is never the automatic choice. Paused while inserting, so the import
-  // gets the machine, and stopped when the screen closes.
+  // The date inside each recording and document, read in the background
+  // once the screen is open, a few files at a time; its choice appears per
+  // row as soon as it is known. Nothing here waits for it: for these it is
+  // never the automatic choice. Videos bring theirs with the candidates
+  // (`info.media`), since for them it is. Paused while inserting, so the
+  // import gets the machine, and stopped when the screen closes.
   const [mediaDates, setMediaDates] = useState<Map<string, string | null>>(() => new Map());
+  const mediaOf = (info: FileDateInfo) => mediaDates.get(info.path) ?? info.media;
   const busyRef = useRef(false);
   busyRef.current = busy;
   const mediaRequested = useRef(new Set<string>());
   // Keyed by the paths, not `items`: the callers build that array afresh on
   // every render, which would restart the reading each time.
-  const mediaPathsKey = JSON.stringify(items.filter(canCarryMediaDate).map((i) => i.path));
+  const mediaPathsKey = JSON.stringify(items.filter((i) => canCarryMediaDate(i) && i.media === undefined).map((i) => i.path));
   useEffect(() => {
     let cancelled = false;
     const paths = (JSON.parse(mediaPathsKey) as string[]).filter((p) => !mediaRequested.current.has(p));
@@ -120,7 +122,7 @@ export default function FinalReviewModal({ items, onClose, onInserted, onDuplica
   // into incompletely, since the candidate options are never offered unless
   // they hold a value.
   const invalidCount = useMemo(
-    () => items.filter((info) => chosenTimestamp(info, choiceFor(info), mediaDates.get(info.path)) === null).length,
+    () => items.filter((info) => chosenTimestamp(info, choiceFor(info), mediaOf(info)) === null).length,
     [items, choices, mediaDates],
   );
 
@@ -128,7 +130,7 @@ export default function FinalReviewModal({ items, onClose, onInserted, onDuplica
     const entries: DatedPath[] = [];
     for (const info of items) {
       const choice = choiceFor(info);
-      const timestamp = chosenTimestamp(info, choice, mediaDates.get(info.path));
+      const timestamp = chosenTimestamp(info, choice, mediaOf(info));
       if (!timestamp) continue;
       entries.push({ path: info.path, timestamp, timestamp_source: choice.source });
     }
@@ -174,7 +176,7 @@ export default function FinalReviewModal({ items, onClose, onInserted, onDuplica
           {items.length === 0 && <div className="review-modal__empty">{t("browser.review.empty")}</div>}
           {items.map((info) => {
             const choice = choiceFor(info);
-            const media = mediaDates.get(info.path);
+            const media = mediaOf(info);
             const unresolved = chosenTimestamp(info, choice, media) === null;
             const candidates: { source: DateSource; label: string; value: string | null }[] = [
               { source: "exif", label: t("browser.review.sourceExif"), value: info.exif },

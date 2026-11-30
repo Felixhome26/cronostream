@@ -56,8 +56,8 @@ impl FileKind {
     }
 }
 
-const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "gif", "bmp", "webp", "tif", "tiff"];
-const VIDEO_EXTS: &[&str] = &["mp4", "mov", "mkv", "webm", "avi", "wmv", "flv", "3gp", "mpg", "mpeg"];
+const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "gif", "bmp", "webp", "tif", "tiff", "heic", "heif"];
+const VIDEO_EXTS: &[&str] = &["mp4", "mov", "m4v", "mkv", "webm", "avi", "wmv", "flv", "3gp", "mpg", "mpeg"];
 // ".weba" is audio in a WebM container — the extension the in-app
 // microphone recording is stored under, so it is classified as audio
 // instead of landing in VIDEO_EXTS' ".webm" (see
@@ -94,6 +94,15 @@ pub fn classify(path: &Path) -> FileKind {
     } else {
         FileKind::Other
     }
+}
+
+/// iPhone photos. They count as images (EXIF date, "photos" filters), but
+/// nothing here can decode them: no thumbnail is made and the UI shows a
+/// placeholder (`isUnshownPhoto` in `src/utils/mediaServer.ts`).
+pub fn is_heic(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("heic") || e.eq_ignore_ascii_case("heif"))
 }
 
 /// Whether this file can be added to a project. Images/audio/video (via
