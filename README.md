@@ -1,88 +1,81 @@
-# CronoStream
+<p align="center">
+  <img src="public/logo.png" width="96" alt="CronoStream logo">
+</p>
 
-Desktop-App (Tauri + React + TypeScript), die Fotos, Videos, Audios, Dokumente, E-Mails und
-Tagebucheinträge eines Lebens auf einer gemeinsamen Zeitleiste ordnet. Jeder „Stream“ ist ein eigener Ordner
-mit Datenbank und Kopien der Dateien; die Originale bleiben unangetastet.
+<h1 align="center">CronoStream</h1>
 
-## Recommended IDE Setup
+<p align="center">
+  <b>Your whole life on one timeline. Private, local, free.</b><br>
+  Photos, videos, voice recordings, documents, emails and diary entries, sorted by the moment they happened.
+</p>
 
-- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+<p align="center">
+  <a href="https://github.com/Felixhome26/cronostream/releases/latest"><b>Download</b></a> ·
+  <a href="https://felixheck.de/cronostream/en/">Website</a> ·
+  <a href="https://felixheck.de/cronostream/en/help/">Tutorials &amp; FAQ</a>
+</p>
 
-## Fenster-Verhalten
+<p align="center">
+  <img src=".github/media/timeline.gif" width="800" alt="Zooming from years down to a single day on the CronoStream timeline">
+</p>
 
-Neben dem Hauptfenster gibt es ein kleines, immer im Vordergrund schwebendes
-Mini-Fenster („Ablage") als systemweites Drag-&-Drop-Ziel. Es wird aus der App
-heraus geöffnet — über „Ablage-Fenster" auf dem Startbildschirm oder das
-📥-Symbol in der Stream-Topbar — und mit seinem ✕ wieder weggelegt; der
-Inhalt der Warteliste bleibt dabei erhalten (persistiert in
-`pending_drops.sqlite` im App-Konfigurationsverzeichnis).
+## Why CronoStream?
 
-Das ✕ des **Hauptfensters** beendet die App wie gewohnt vollständig und gibt
-dabei die Lock-Datei des geöffneten Streams frei.
+Decades of memories are scattered across old drives, USB sticks, phone backups and mail archives. Folders sort them by name. CronoStream sorts them by **time**, and everything from every source ends up side by side on one timeline.
 
-Die Ablage (`--ablage`) läuft als **System-Tray-Icon** ohne Fenster; der Kreis
-öffnet sich per Linksklick, Rechtsklick auf den Kreis legt ihn zurück und gibt
-die WebView frei. Unter Linux ist das ein eigenes StatusNotifierItem (`ksni`,
-reines DBus, keine Bibliothek nötig), weil AppIndicator keine Klicks meldet;
-GNOME zeigt es nur mit der AppIndicator-Erweiterung. Scheitert der Tray, bleibt der Kreis wie früher sichtbar.
+- 🔒 **Everything stays on your computer.** No account, no cloud, no upload, no tracking.
+- 🛡️ **Your originals are never touched.** CronoStream works on copies inside a normal folder you can back up, move or open on another machine.
+- ↩️ **Nearly everything can be undone.** Every change is logged and reversible, so you can tidy up without fear.
 
-## Build-Ausgabeort (nur lokale Entwicklung)
+## Features
 
-Auf der Hauptentwicklungsmaschine ist die Home-Partition knapp bemessen,
-daher leitet dort eine lokale, **nicht eingecheckte**
-`src-tauri/.cargo/config.toml` (`.gitignore`t, siehe Kommentar dort) den
-Cargo-Build auf ein größeres Laufwerk um. Dieser Pfad ist maschinenspezifisch
-und absichtlich nicht Teil des Repos — ein fest codierter Pfad würde Builds
-auf anderen Rechnern oder in Cloud-Sandboxes riskieren (Verzeichnis existiert
-dort nicht). Wer auf dieser Maschine baut und seine eigene `target`/`.cargo`-
-Konfiguration braucht, legt sie lokal selbst an; alle anderen Umgebungen
-nutzen einfach den Cargo-Standardpfad (`src-tauri/target`).
+- **One timeline for all file types:** photos, videos, audio, PDFs and office documents, emails (`.eml` and Outlook `.msg`), fax TIFFs, diary entries.
+- **Zoom from decades down to hours**, with a magnifier lens, lanes that appear only where there is content, and stacks that keep tens of thousands of files readable.
+- **Smart dating:** dates come from metadata, file names and folders. A review window, batch correction with time offsets and drag-to-redate let you fix them. The optional AI dating goes through your clipboard: the app itself never contacts an AI, and you decide what to paste and where.
+- **Full-text search** across file names, notes, PDFs, documents and emails, with an optional date range.
+- **Life phases:** mark periods like "University" or "Living in Berlin" as coloured bars on the timeline.
+- **Duplicate detection, backup and archive check, trash, print export.**
+- **Write diary entries and record audio/video** straight onto the timeline.
+- **Multiple streams:** one for the family, one for work, one just for old documents.
+- Interface in **English, German and Spanish**.
 
-## Bekannte Einschränkung: Video-/Audioaufnahme unter Linux (X11 + Portal)
+<p align="center">
+  <img src=".github/media/overview.png" width="800" alt="One year on the CronoStream timeline: life phases, documents, images, videos and audio">
+</p>
 
-Die Aufnahmefunktion (🎥/🎙️-Icons, `RecordMedia.tsx`) nutzt `navigator.mediaDevices.getUserMedia`
-+ `MediaRecorder`. Unter Linux geht WebKitGTK dafür zwingend über das
-`xdg-desktop-portal`-Kamera-Portal (PipeWire-basiert) — unabhängig davon, ob
-die App sandboxed ist.
+## Download
 
-Auf mindestens einem getesteten System (Linux Mint/Cinnamon, X11,
-webkit2gtk 2.52.6, wry 0.57.0) scheitert dieser Portal-Handshake:
+| System | Download | Notes |
+|---|---|---|
+| **Linux** (64-bit) | [AppImage](https://github.com/Felixhome26/cronostream/releases/latest) | No installation: make it executable and run it. Ubuntu 24.04 / Linux Mint 22 or newer. |
+| **Windows** (64-bit) | [Installer](https://github.com/Felixhome26/cronostream/releases/latest) | Not code-signed yet. If SmartScreen warns you, click *More info → Run anyway*. |
+| macOS | – | Not available yet. |
 
-```
-xdg-desktop-portal: Failed to associate portal window with parent window
-wireplumber: Failed to call Lookup: ... No entry for camera
-```
+Checksums are in `SHA256SUMS.txt` next to each release. The same files are on the [website](https://felixheck.de/cronostream/en/#download).
 
-Das Portal kann der App kein gültiges Fenster-Handle zuordnen, zeigt deshalb
-nie den Berechtigungsdialog, speichert nie eine Erlaubnis, und `getUserMedia`
-läuft in einen Timeout ("0 Geräte gefunden") — obwohl die Kamera selbst
-einwandfrei funktioniert (z. B. mit Cheese, das die Kamera direkt per V4L2
-anspricht statt über das Portal).
+## Privacy
 
-Das Handling in `src-tauri/src/lib.rs` (`enable_media_stream`,
-`on_permission_request`) ist korrekt und greift — der Fehler sitzt im
-internen Portal-Client von WebKitGTK selbst, außerhalb der Kontrolle von
-`wry`/Tauri. Windows (WebView2) und macOS (WKWebView) sind davon nicht
-betroffen, da beide Engines `getUserMedia` ohne Portal-Zwischenschritt
-anbieten.
+CronoStream contains no analytics and sends none of your data anywhere. Its only network request is a once-a-day update check that downloads the latest version number. You can switch it off under *Settings → About CronoStream → Updates*. A small internal media server listens only on your own machine (localhost), secured with a random key, to show thumbnails and videos in the app.
 
-**Noch nicht verfolgte Lösungswege**, falls das später angegangen wird:
-manuelles Eintragen der Portal-Berechtigung, Versionsupdate von
-`xdg-desktop-portal-gtk`, oder ein Linux-spezifischer Aufnahme-Fallback im
-Rust-Backend direkt per GStreamer (wie Cheese), der das Portal umgeht.
+## Feedback & bugs
 
-## Lizenz
+This is an early release, and feedback is very welcome.
 
-CronoStream ist freie Software unter der **European Union Public Licence 1.2** (EUPL-1.2), siehe [`LICENSE`](LICENSE).
-Die EUPL gilt gleichwertig in allen Amtssprachen der EU; die spanische und die deutsche Fassung
-stehen unter <https://interoperable-europe.ec.europa.eu/collection/eupl/eupl-text-eupl-12>.
+- 🐞 Bug or idea: [open an issue](https://github.com/Felixhome26/cronostream/issues/new/choose)
+- ✉️ Prefer email: contact@cronostream.app
 
-Copyright © 2026 Felix Heck. Licensed under the EUPL.
+## Support
 
-Die Software wird ohne Gewährleistung bereitgestellt (EUPL Artikel 7 und 8).
-Die Lizenzen aller mitgelieferten Fremdkomponenten zeigt die App unter Einstellungen → Über CronoStream;
-erzeugt werden sie mit `scripts/generate-third-party-licenses.mjs`.
+CronoStream is free and will stay free. If it helps you, you can [buy me a coffee](https://buymeacoffee.com/felixheck) ☕ or simply star this repo ⭐. That helps others find it.
 
-**Name und Logo:** Die EUPL erlaubt keine Nutzung von Namen und Marken des Lizenzgebers (Artikel 5,
-„Legal Protection“). Abgewandelte Fassungen bitte unter einem anderen Namen und ohne das CronoStream-Logo
-veröffentlichen. Logo und Programmbilder wurden mit KI (Google Flow) erstellt.
+## Development
+
+Built with [Tauri](https://tauri.app/), React and TypeScript. Developer notes (in German): [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
+
+This repository contains the source of the latest published version.
+
+## Licence
+
+CronoStream is free software under the **European Union Public Licence 1.2** (EUPL-1.2), see [`LICENSE`](LICENSE). The EUPL is equally valid in all official EU languages: [official texts](https://interoperable-europe.ec.europa.eu/collection/eupl/eupl-text-eupl-12).
+
+Copyright © 2026 Felix Heck.

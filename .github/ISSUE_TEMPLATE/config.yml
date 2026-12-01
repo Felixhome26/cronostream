@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: ✉️ Email
+    url: mailto:contact@cronostream.app
+    about: Prefer not to use GitHub? Write an email instead.
+  - name: 📖 Tutorials & FAQ
+    url: https://felixheck.de/cronostream/en/help/
+    about: Many questions are already answered here.
