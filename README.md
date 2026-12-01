@@ -5,7 +5,7 @@
 <h1 align="center">CronoStream</h1>
 
 <p align="center">
-  <b>Your whole life on one timeline. Private, local, free.</b><br>
+  <b>The memories that matter, on one timeline. Private, local, free.</b><br>
   Photos, videos, voice recordings, documents, emails and diary entries, sorted by the moment they happened.
 </p>
 
@@ -21,7 +21,7 @@
 
 ## Why CronoStream?
 
-Decades of memories are scattered across old drives, USB sticks, phone backups and mail archives. Folders sort them by name. CronoStream sorts them by **time**, and everything from every source ends up side by side on one timeline.
+Decades of memories are scattered across old drives, USB sticks, phone backups and mail archives, and so they rarely get looked at. CronoStream is not an index for that whole pile. You pick what really counts (the best photos and videos, voice messages, letters, diary entries) and it lines them up by **time**, side by side on one timeline: a curated timeline of your life. My own has about 5,700 files.
 
 - 🔒 **Everything stays on your computer.** No account, no cloud, no upload, no tracking.
 - 🛡️ **Your originals are never touched.** CronoStream works on copies inside a normal folder you can back up, move or open on another machine.
