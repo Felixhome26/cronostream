@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "../busy";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { t, tn } from "../i18n";
@@ -127,36 +127,6 @@ const PEEK_TAB_LABEL_KEY: Record<BrowserTab, string> = {
   backup: "browser.tabs.backup",
   settings: "browser.tabs.settings",
 };
-
-/// Hides the centred status line wherever it would run into the name or the
-/// icons, measured rather than tied to a window width: how wide those are
-/// depends on the system's font and scaling, and the old fixed breakpoint
-/// let the line slide under the buttons on Windows. `visibility` rather than
-/// `display`, so the line keeps a box to measure once there is room again.
-function useStatsLineFit(topbarRef: RefObject<HTMLDivElement | null>, hasStats: boolean) {
-  useEffect(() => {
-    const bar = topbarRef.current;
-    const stats = bar?.querySelector<HTMLElement>(".project-shell__stats");
-    if (!bar || !stats) return;
-    const neighbours = Array.from(
-      bar.querySelectorAll<HTMLElement>(".project-shell__topbar-leading > *, .project-shell__topbar-trailing > *"),
-    );
-    const MIN_GAP = 16;
-    const check = () => {
-      const box = stats.getBoundingClientRect();
-      const collides = neighbours.some((el) => {
-        const r = el.getBoundingClientRect();
-        return r.width > 0 && r.left < box.right + MIN_GAP && r.right > box.left - MIN_GAP;
-      });
-      stats.classList.toggle("project-shell__stats--hidden", collides);
-    };
-    const observer = new ResizeObserver(check);
-    observer.observe(bar);
-    observer.observe(stats);
-    neighbours.forEach((el) => observer.observe(el));
-    return () => observer.disconnect();
-  }, [topbarRef, hasStats]);
-}
 
 export default function ProjectShell({
   project,
@@ -514,13 +484,11 @@ export default function ProjectShell({
   }
 
   const statsLine = categoryCounts ? formatStatsLine(categoryCounts, diskUsage) : "";
-  const topbarRef = useRef<HTMLDivElement>(null);
-  useStatsLineFit(topbarRef, statsLine !== "");
 
   return (
     <PrivacyContext.Provider value={{ status: privacy.status, onSettingsChanged: privacy.onSettingsChanged }}>
     <div className="project-shell">
-      <div className="project-shell__topbar" ref={topbarRef}>
+      <div className="project-shell__topbar">
         <div className="project-shell__topbar-leading">
           <button
             className="icon-btn"
@@ -533,13 +501,12 @@ export default function ProjectShell({
           <div className="project-shell__title" title={project.name}>
             {project.name}
           </div>
+          {statsLine && (
+            <div className="project-shell__stats" title={statsLine}>
+              {statsLine}
+            </div>
+          )}
         </div>
-
-        {statsLine && (
-          <div className="project-shell__stats" title={statsLine}>
-            {statsLine}
-          </div>
-        )}
 
         <div className="project-shell__topbar-trailing">
           {/* The three workflow phases that are not "add files". They used

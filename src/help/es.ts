@@ -212,7 +212,7 @@ export const HELP_ES: HelpTexts = {
     "kopf-statistik": {
       title: "Línea de estadísticas y nombre",
       blocks: [
-        { p: "Junto a la flecha de volver está el nombre del stream abierto; se puede cambiar en la pantalla de inicio (lápiz de la ficha). En el centro, la línea de estadísticas muestra cuántas imágenes, vídeos, audios, documentos y otros archivos contiene el stream y cuánto espacio ocupa." },
+        { p: "Junto a la flecha de volver está el nombre del stream abierto; se puede cambiar en la pantalla de inicio (lápiz de la ficha). Justo al lado, la línea de estadísticas muestra cuántas imágenes, vídeos, audios, documentos y otros archivos contiene el stream y cuánto espacio ocupa. Si falta sitio, se acorta con «…»; el texto completo está en la información emergente." },
       ],
     },
     "kopf-vollbild": {

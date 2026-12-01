@@ -213,7 +213,7 @@ export const HELP_DE: HelpTexts = {
     "kopf-statistik": {
       title: "Statistikzeile und Name",
       blocks: [
-        { p: "Neben dem Zurück-Pfeil steht der Name des geöffneten Streams. Umbenennen lässt er sich auf dem Startbildschirm (Stift auf der Kachel). In der Mitte zeigt die Statistikzeile, wie viele Bilder, Videos, Audios, Dokumente und sonstige Dateien der Stream enthält und wie viel Speicher er belegt." },
+        { p: "Neben dem Zurück-Pfeil steht der Name des geöffneten Streams. Umbenennen lässt er sich auf dem Startbildschirm (Stift auf der Kachel). Direkt daneben zeigt die Statistikzeile, wie viele Bilder, Videos, Audios, Dokumente und sonstige Dateien der Stream enthält und wie viel Speicher er belegt. Fehlt der Platz, wird sie mit „…“ gekürzt; der volle Text steht im Tooltip." },
       ],
     },
     "kopf-vollbild": {

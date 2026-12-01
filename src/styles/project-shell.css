@@ -16,10 +16,8 @@
   background-attachment: fixed, fixed;
 }
 
-/* Leading/trailing zones, each taking equal flex space so the centred
-   status line stays centred regardless of how many icons sit in either
-   zone. The status line itself is positioned absolutely (see
-   .project-shell__stats) so it never competes with the zones for flex space. */
+/* Leading/trailing zones, each taking equal flex space. The status line
+   sits in the leading zone next to the stream name. */
 .project-shell__topbar {
   position: relative;
   display: flex;
@@ -72,28 +70,19 @@
   white-space: nowrap;
 }
 
-/* Quiet readout of what's in the project, centred independent of the
-   leading/trailing zones' widths so it stays put as the name or the icon
-   groups change size. Never intercepts clicks, in case a narrow window
-   makes it overlap the icons. */
+/* Quiet readout of what's in the project, right next to the name in the
+   leading zone. Gives way first (higher flex-shrink) and ends in an ellipsis
+   when space runs short, so it never disappears entirely; the full text is
+   in its tooltip. */
 .project-shell__stats {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  max-width: min(30vw, 28rem);
+  flex: 0 10 auto;
+  min-width: 0;
+  margin-left: 0.5rem;
   font-size: 0.75rem;
   color: var(--cs-text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  pointer-events: none;
-}
-
-/* Set by useStatsLineFit (ProjectShell.tsx) wherever the line would run
-   into the name or the icons. */
-.project-shell__stats--hidden {
-  visibility: hidden;
 }
 
 .icon-btn {

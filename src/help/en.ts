@@ -212,7 +212,7 @@ export const HELP_EN: HelpTexts = {
     "kopf-statistik": {
       title: "Statistics line and name",
       blocks: [
-        { p: "Next to the back arrow is the name of the open stream; it can be renamed on the start screen (pencil on the tile). In the middle, the statistics line shows how many images, videos, audio files, documents and other files the stream holds and how much space it takes up." },
+        { p: "Next to the back arrow is the name of the open stream; it can be renamed on the start screen (pencil on the tile). Right beside it, the statistics line shows how many images, videos, audio files, documents and other files the stream holds and how much space it takes up. If space runs short, it is shortened with “…”; the full text is in the tooltip." },
       ],
     },
     "kopf-vollbild": {
