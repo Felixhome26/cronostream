@@ -412,12 +412,14 @@ fn make_thumbnail(
             video_preview::extract_frame(source_path, video_frame_percent, &dest)?;
             Some(dest)
         }
-        // Only PDFs get a real rendered page preview (via PDFium).
-        // docx/odt/rtf/txt have no thumbnail at all — same as audio — and
-        // show their full extracted text in the viewer instead (see
-        // `extracted_text` in `prepare_item`). Legacy `.doc` gets a
-        // generated placeholder card (filename + metadata) since it can't
-        // be parsed at all without a real OLE-file reader.
+        // PDFs get a real rendered page preview (via PDFium).
+        // docx/odt/rtf/txt get the beginning of their text drawn onto a
+        // page (`text_page`); the viewer still shows their full extracted
+        // text. A file whose text can't be read or is empty simply gets no
+        // thumbnail and keeps the icon — that never fails the import.
+        // Legacy `.doc` gets a generated placeholder card (filename +
+        // metadata) since it can't be parsed at all without a real
+        // OLE-file reader.
         FileKind::Document if is_pdf(source_path) => {
             let dest_prefix = thumbnails_dir.join(short_id);
             Some(pdf_preview::render_first_page(source_path, &dest_prefix)?)
@@ -431,6 +433,17 @@ fn make_thumbnail(
             };
             doc_card::render_doc_card(&filename_without_extension(source_path), &meta, &dest)?;
             Some(dest)
+        }
+        FileKind::Document if crate::text_page::supports(source_path) => {
+            let dest = thumbnails_dir.join(format!("{short_id}.jpg"));
+            let made = crate::doc_text::extract_text(source_path).and_then(|text| crate::text_page::render_text_page(&text, &dest));
+            match made {
+                Ok(()) => Some(dest),
+                Err(_) => {
+                    let _ = std::fs::remove_file(&dest);
+                    None
+                }
+            }
         }
         FileKind::Document | FileKind::Audio | FileKind::Email | FileKind::Other => None,
     };

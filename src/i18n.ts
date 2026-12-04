@@ -476,6 +476,9 @@ const de = {
   "timeline.noteClusterHeading": "mit gleicher Notiz",
   "timeline.removedUndoHint": "Entfernt – im Protokoll wiederherstellbar.",
   "timeline.openExternally": "In Standard-App öffnen",
+  "timeline.pdfPageZoomHint": "Doppelklick: Seite im Vollbild zoomen",
+  "timeline.pdfPreviousPage": "Vorherige Seite",
+  "timeline.pdfNextPage": "Nächste Seite",
   "timeline.revealInFolder": "Original im Quellordner anzeigen",
   "timeline.attachments": "Anhänge",
   "timeline.dragFailed": "Datei konnte nicht gezogen werden.",
@@ -813,6 +816,9 @@ const de = {
   "settings.tileDrag": "Datum durch Verschieben von Kacheln ändern",
   "settings.tileDragHint":
     "Erlaubt das Anpassen des Datums per Drag & Drop auf der Zeitleiste. Bei Deaktivierung verschiebt das Ziehen die Zeitleiste selbst.",
+  "settings.documentTilePreviews": "Dokumente mit Vorschau anzeigen",
+  "settings.documentTilePreviewsHint":
+    "Dokument-Kacheln zeigen den Inhalt (erste PDF-Seite, Textanfang) statt des Schriftrollen-Symbols. Ausgeschaltet erscheint die Vorschau nur beim Darüberfahren.",
   "settings.deleteOnRemove": "Arbeitskopie beim Entfernen löschen",
   "settings.deleteOnRemoveHint":
     "Löscht beim Entfernen aus der Zeitleiste auch die Kopie im Stream-Ordner. Externe Originaldateien bleiben unberührt.",
@@ -1750,6 +1756,9 @@ const en: Record<MessageKey, string> = {
   "timeline.noteClusterHeading": "with the same note",
   "timeline.removedUndoHint": "Removed – restorable from the history.",
   "timeline.openExternally": "Open in default app",
+  "timeline.pdfPageZoomHint": "Double-click: zoom the page full screen",
+  "timeline.pdfPreviousPage": "Previous page",
+  "timeline.pdfNextPage": "Next page",
   "timeline.revealInFolder": "Show original in source folder",
   "timeline.attachments": "Attachments",
   "timeline.dragFailed": "Could not drag the file.",
@@ -2061,6 +2070,9 @@ const en: Record<MessageKey, string> = {
   "settings.tileDrag": "Change date by dragging tiles",
   "settings.tileDragHint":
     "Allows adjusting item dates by dragging tiles on the timeline. When disabled, dragging pans the timeline instead.",
+  "settings.documentTilePreviews": "Show documents with preview",
+  "settings.documentTilePreviewsHint":
+    "Document tiles show their content (first PDF page, start of the text) instead of the scroll icon. When off, the preview only appears on hover.",
   "settings.deleteOnRemove": "Delete working copy on removal",
   "settings.deleteOnRemoveHint":
     "Deletes the copy in the stream folder when removed from the timeline. External original files remain untouched.",
@@ -3118,6 +3130,9 @@ const es: Record<MessageKey, string> = {
   "timeline.noteClusterHeading": "con la misma nota",
   "timeline.removedUndoHint": "Quitado – se puede restaurar desde el historial.",
   "timeline.openExternally": "Abrir en la app predeterminada",
+  "timeline.pdfPageZoomHint": "Doble clic: ampliar la página a pantalla completa",
+  "timeline.pdfPreviousPage": "Página anterior",
+  "timeline.pdfNextPage": "Página siguiente",
   "timeline.revealInFolder": "Mostrar el original en la carpeta de origen",
   "timeline.attachments": "Adjuntos",
   "timeline.dragFailed": "No se pudo arrastrar el archivo.",
@@ -3421,6 +3436,9 @@ const es: Record<MessageKey, string> = {
   "settings.tileDrag": "Cambiar fecha arrastrando fichas",
   "settings.tileDragHint":
     "Permite cambiar la fecha arrastrando fichas en la línea de tiempo. Si se desactiva, al arrastrar se desplaza la línea de tiempo.",
+  "settings.documentTilePreviews": "Mostrar documentos con vista previa",
+  "settings.documentTilePreviewsHint":
+    "Las fichas de documentos muestran su contenido (primera página del PDF, inicio del texto) en lugar del icono del pergamino. Desactivado, la vista previa solo aparece al pasar el ratón.",
   "settings.deleteOnRemove": "Eliminar la copia de trabajo al quitar",
   "settings.deleteOnRemoveHint":
     "Elimina la copia en la carpeta del stream al quitarlo de la línea de tiempo. Los archivos originales externos no se modifican.",

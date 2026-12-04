@@ -279,7 +279,7 @@ export const HELP_ES: HelpTexts = {
         {
           list: [
             "**Imágenes y vídeos:** miniatura; al pasar el ratón, la fecha. Las fotos de iPhone (HEIC/HEIF) todavía no tienen vista previa y muestran un marcador; la vista de detalle lo indica y ofrece **Abrir en la app predeterminada**.",
-            "**Documentos y PDF:** primero un símbolo; al pasar el ratón, la vista previa de la página.",
+            "**Documentos y PDF:** una vista previa del contenido: la primera página en los PDF, el inicio del texto sobre una página clara en DOCX, ODT, RTF y TXT (para los archivos que ya están en el stream se crea en segundo plano al abrirlo). Con **Mostrar documentos con vista previa** desactivado, muestran un símbolo y la vista previa solo al pasar el ratón.",
             "**Audio:** imagen de audio con el nombre del archivo.",
             "**Correos:** símbolo de sobre con remitente y fecha; al pasar el ratón, remitente y destinatario.",
             "**Entradas de diario:** imagen de diario con la primera línea del texto, la fecha y, si las hay, un clip con el número de adjuntos. El lápiz de la ficha abre la entrada directamente para editarla.",
@@ -421,13 +421,14 @@ export const HELP_ES: HelpTexts = {
       title: "Ampliar y mover imágenes",
       blocks: [
         { p: "Rueda del ratón hacia arriba (o +) hace que la imagen «salga» de la tarjeta: ocupa toda la altura de la ventana y lo demás desaparece. Al seguir girando la rueda o pulsando + otra vez amplía hasta seis veces; arrastrando se mueve la imagen." },
+        { p: "**Presentación:** en la imagen ampliada, ←/→ pasan a la imagen anterior o siguiente y la barra espaciadora a la siguiente. Los demás tipos de archivo se saltan y la pantalla completa sigue abierta." },
         { p: "Para volver: rueda hacia abajo, −, Esc o un clic junto a la imagen." },
       ],
     },
     "detail-player": {
       title: "Reproducir vídeo y audio",
       blocks: [
-        { p: "Los vídeos y audios se reproducen solos en el reproductor integrado. Tiene reproducir/pausa, barra de posición, ±10 segundos, volumen y silencio, velocidad de 0,5× a 2× y, en vídeos, un botón de pantalla completa." },
+        { p: "Los vídeos y audios se reproducen solos en el reproductor integrado. Tiene reproducir/pausa, barra de posición, ±10 segundos, volumen y silencio, velocidad de 0,5× a 2× y, en vídeos, un botón de pantalla completa ⤢. Abre el vídeo en la capa a pantalla completa de la vista de detalle y la reproducción sigue en el mismo punto. Allí, ←/→ y la barra espaciadora pasan por imágenes y vídeos (según los tipos de archivo elegidos para la navegación); los vídeos empiezan solos y la barra espaciadora avanza en lugar de pausar." },
         { p: "Si el reproductor no puede reproducir un formato (WMA antiguo, WMV, AVI DivX, Cinepak/Indeo, WAV GSM o ADPCM, AMR y otros), indica «Convirtiendo el formato para la reproducción…». El archivo se convierte una sola vez con ffmpeg a WebM (VP9/Opus) y se reproduce la copia. Las copias están en la carpeta de caché del equipo (2 GB como máximo); el original del stream no cambia." },
       ],
     },
@@ -436,7 +437,8 @@ export const HELP_ES: HelpTexts = {
       blocks: [
         {
           list: [
-            "**PDF y documentos:** vista previa o el texto extraído, además de **Abrir en la app predeterminada**. Si no se pudo leer texto, se indica.",
+            "**PDF:** se muestran directamente en la vista de detalle, todas las páginas una debajo de otra para desplazarse. Un doble clic en una página la lleva a pantalla completa como una imagen: la rueda o +/− amplían, arrastrar mueve, y ←/→, la barra espaciadora, Re Pág/Av Pág y los botones ‹ › pasan las páginas. **Abrir en la app predeterminada** solo aparece si el PDF no se puede leer (dañado o con contraseña).",
+            "**Otros documentos:** el texto extraído, además de **Abrir en la app predeterminada**. Si no se pudo leer texto, se indica.",
             "**Correos (.eml, .msg de Outlook):** cabecera con asunto, de, para, cc y fecha, y debajo el texto. A la derecha, **Adjuntos** enumera todos los adjuntos con su tamaño; un clic abre uno en su programa predeterminado. Las imágenes incrustadas en el correo (en el HTML o como adjunto al que remite el texto) se muestran, con un máximo de 25 MB por correo. Las imágenes de internet siguen bloqueadas. Los enlaces del texto (direcciones web, direcciones de correo, números de teléfono) se abren con un clic en el programa predeterminado; las páginas web, en el navegador.",
             "**Otros archivos:** nombre y **Abrir en la app predeterminada**. Si el archivo es un programa o script (.exe, .bat, .sh, .desktop, .lnk …), antes un diálogo pregunta si de verdad debe abrirse. Esto vale en todos los lugares donde se abren archivos externamente (línea de tiempo, adjuntos de correo y de diario, explorador de archivos).",
             "**Las entradas de diario** abren su propio diálogo.",
@@ -993,7 +995,7 @@ export const HELP_ES: HelpTexts = {
           list: [
             "**Sistema e idioma:** idioma de la interfaz, apariencia (esquema de colores **Claro** u **Oscuro**, oscuro de fábrica; vale para todo el equipo; la bandeja y el icono del programa lo siguen; también se cambia arriba a la derecha en la pantalla de inicio), inicio (pantalla de bienvenida, menú de inicio, escritorio, bandeja, inicio automático) y desinstalar.",
             "**Archivos y duplicados:** copia de trabajo al quitar, detección de duplicados, año más antiguo, acceso directo al administrador de duplicados.",
-            "**Línea de tiempo y pistas:** orden de las pistas, cambiar la fecha arrastrando fichas, vista previa en miniatura de la línea de tiempo.",
+            "**Línea de tiempo y pistas:** orden de las pistas, cambiar la fecha arrastrando fichas, vista previa en miniatura de la línea de tiempo, documentos con vista previa.",
             "**Pilas y zoom:** activador, acción y freno de zoom de las pilas, el puntero sigue la pila desplegada.",
             "**Medios y vista de detalle:** navegación en la vista de detalle, fecha como superposición, miniatura de vídeo.",
             "**Privacidad:** el modo privado.",
@@ -1060,6 +1062,7 @@ export const HELP_ES: HelpTexts = {
             "**Orden de pistas y visibilidad:** las pistas se reordenan arrastrando el asa ⋮⋮ o con los botones de flecha. **Restablecer orden predeterminado** lo restablece. Las pistas sin contenido se ocultan automáticamente.",
             "**Cambiar fecha arrastrando fichas** (desactivado): las fichas se pueden arrastrar en horizontal a una fecha nueva. Desactivado, arrastrar desplaza la línea de tiempo.",
             "**Vista previa en miniatura de la línea de tiempo** (por defecto solo Operaciones con archivos): un interruptor por vista de la caja de herramientas para mostrar u ocultar la vista previa flotante y su botón de regreso.",
+            "**Mostrar documentos con vista previa** (activado): las fichas de documentos muestran su contenido (primera página del PDF, inicio del texto) en lugar del icono del pergamino. Desactivado: símbolo, con la vista previa solo al pasar el ratón.",
           ],
         },
       ],
@@ -1210,6 +1213,8 @@ export const HELP_ES: HelpTexts = {
             ["Supr", "Quitar el archivo y pasar al siguiente"],
             ["+ / −, rueda", "Ampliar / reducir la imagen"],
             ["Arrastrar", "Mover la imagen ampliada"],
+            ["← / →, Espacio", "Imagen ampliada o vídeo a pantalla completa: imagen o vídeo anterior / siguiente"],
+            ["Doble clic en una página de PDF", "Ampliar la página a pantalla completa; allí ←/→, Espacio, Re Pág/Av Pág pasan páginas"],
             ["Alt+arrastrar", "Arrastrar la imagen ampliada a otro programa"],
             ["Intro / Esc", "Aplicar / cancelar el campo de nombre o de fecha"],
             ["Esc", "Salir del zoom o cerrar la vista de detalle"],

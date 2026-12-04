@@ -59,7 +59,7 @@ pub(crate) fn decode_windows1252(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| windows1252_char(b)).collect()
 }
 
-fn windows1252_char(b: u8) -> char {
+pub(crate) fn windows1252_char(b: u8) -> char {
     match b {
         0x80 => '\u{20AC}',
         0x82 => '\u{201A}',
@@ -354,22 +354,16 @@ pub fn extract_plain_text(path: &Path) -> Result<String, String> {
         }
         // Calendar invites (`IPM.Appointment`/`IPM.Schedule.Meeting`) and
         // some older senders only populate the RTF body, leaving both
-        // `body` and `html` empty. `html_from_rtf` only recovers text when
-        // the RTF was itself generated *from* HTML (it looks for a
-        // `\fromhtml1` marker) — a genuinely RTF-authored mail has no such
-        // marker, so that call returns `None` and this used to just give
-        // up here, even though the RTF plainly has text in it. Falling
-        // back to reading the decompressed RTF directly — the same reader
-        // `.rtf` documents use (`doc_text::extract_text`) — covers that
-        // case too.
-        if let Some(html) = outlook.html_from_rtf() {
-            return Ok(html_to_plain_text(&html));
-        }
+        // `body` and `html` empty. When Outlook generated that RTF from HTML
+        // (`\fromhtml1`) the HTML is recovered from it; a genuinely
+        // RTF-authored mail is read as plain RTF text instead. Both go
+        // through the app's own reader (`crate::rtf`), see there for why
+        // `msg_parser::html_from_rtf` is not used.
         if let Some(rtf_bytes) = outlook.rtf_decompressed() {
-            let rtf_text = String::from_utf8_lossy(&rtf_bytes).into_owned();
-            if let Ok(document) = rtf_parser::RtfDocument::try_from(rtf_text) {
-                return Ok(document.get_text());
+            if let Some(html) = crate::rtf::html_from_rtf(&rtf_bytes) {
+                return Ok(html_to_plain_text(&html));
             }
+            return Ok(crate::rtf::text_from_rtf(&rtf_bytes));
         }
         return Ok(String::new());
     }
@@ -390,8 +384,8 @@ pub fn extract_html(path: &Path) -> Result<Option<String>, String> {
     if is_msg_format(path) {
         let outlook = Outlook::from_path(path).map_err(|e| crate::trf!("Ungültiges .msg-Format: {e}", e = e))?;
         // Some senders (notably older Outlook builds) only store the RTF
-        // body — `html` is then empty and `html_from_rtf` recovers an
-        // approximation from it, same fallback the crate's own docs show.
+        // body — `html` is then empty and the HTML Outlook encapsulated in
+        // that RTF is recovered from it (`crate::rtf::html_from_rtf`).
         // The ANSI re-read (see `read_ansi_mapi_string`) comes first,
         // since — same as in `extract_plain_text` — it recovers the mail's
         // actual HTML rather than an RTF-derived approximation.
@@ -400,7 +394,7 @@ pub fn extract_html(path: &Path) -> Result<Option<String>, String> {
         } else if let Some(html) = read_ansi_mapi_string(path, "1013") {
             Some(html)
         } else {
-            outlook.html_from_rtf()
+            outlook.rtf_decompressed().and_then(|rtf| crate::rtf::html_from_rtf(&rtf))
         };
         let images = outlook
             .attachments

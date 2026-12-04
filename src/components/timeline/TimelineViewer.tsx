@@ -12,7 +12,9 @@ import {
   formatAttachmentSize,
   formatMetaDate,
   formatMetaSize,
+  isPdfItem,
   isSpreadsheetFile,
+  isTextDocument,
 } from "../../utils/timeline/itemText";
 import AudioPlayer from "../AudioPlayer";
 import VideoPlayer from "../VideoPlayer";
@@ -20,6 +22,7 @@ import RotatedImage from "../RotatedImage";
 import WildcardIcon from "../WildcardIcon";
 import SegmentedDateTimeInput from "../SegmentedDateTimeInput";
 import type { ViewerEdits } from "./useViewerEdits";
+import PdfPages, { type PdfPageSizes } from "./PdfPages";
 
 export interface ViewerMedia {
   /// Full image, or the media server URL of audio/video; null while loading.
@@ -42,6 +45,19 @@ export interface ViewerFreedZoom {
   onWheel: (ev: ReactWheelEvent<HTMLDivElement>) => void;
   onStartDrag: (ev: ReactMouseEvent<HTMLDivElement>) => void;
   onNaturalSize: (size: { w: number; h: number }) => void;
+  /// The video player's fullscreen button: opens the freed layer for it.
+  onExpandVideo: () => void;
+  /// Where a video's player should start (seconds) after moving between
+  /// card and freed layer, and where the leaving player stopped.
+  videoResumeAt: (itemId: string) => number;
+  onVideoLeave: (itemId: string, time: number) => void;
+  /// The freed PDF page, when one is freed: its number, the page count and
+  /// the rendition (null while it is being drawn).
+  docPage: { page: number; pageCount: number; url: string | null } | null;
+  /// Double-click on a page in the card: frees that page.
+  onFreeDocumentPage: (page: number, sizes: PdfPageSizes) => void;
+  /// The freed page's ‹ › buttons.
+  onStepDocumentPage: (direction: -1 | 1) => void;
 }
 
 /// The viewer's own step-through type filter (popover at the top left).
@@ -183,6 +199,11 @@ export default function TimelineViewer({
   onOpenNoteCluster,
 }: Props) {
   const { dataUrl, text, emailHtml, emailRecipients, emailAttachments, thumbUrl } = media;
+  // The PDF PDFium couldn't open: shown as its thumbnail with "In
+  // Standard-App öffnen" instead. Remembered per entry, so stepping on to
+  // the next PDF tries again.
+  const [pdfUnavailableId, setPdfUnavailableId] = useState<string | null>(null);
+  const showPdfPages = isPdfItem(item) && pdfUnavailableId !== item.id;
   const {
     nameDraft,
     setNameDraft,
@@ -243,7 +264,22 @@ export default function TimelineViewer({
 
   return (
     <div className="viewer-overlay" onClick={freed.active ? freed.onCollapse : onLeave} onWheel={freed.active ? freed.onWheel : onBackWheel}>
-      {freed.active && dataUrl && (
+      {freed.active && dataUrl && item.file_type === "video" && (
+        // A video freed to fullscreen: the player fills the window and
+        // starts playing; its own fullscreen button collapses it again.
+        <div className="viewer-freed__video">
+          <VideoPlayer
+            key={item.id}
+            src={dataUrl}
+            autoPlay
+            fullscreen
+            onToggleFullscreen={freed.onCollapse}
+            resumeAt={freed.videoResumeAt(item.id)}
+            onLeave={(time) => freed.onVideoLeave(item.id, time)}
+          />
+        </div>
+      )}
+      {freed.active && dataUrl && item.file_type === "image" && (
         // The freed layer replaces the framed card entirely (nav
         // arrows, close button, rename/date fields all hidden) — only
         // the image itself and the dark backdrop remain, per how a
@@ -255,8 +291,50 @@ export default function TimelineViewer({
           onMouseDown={(ev) => (ev.altKey ? dragOut.onMouseDown(ev) : freed.onStartDrag(ev))}
           onClickCapture={dragOut.onClickCapture}
         >
-          <RotatedImage src={dataUrl} alt="" rotation={item.rotation} itemKey={item.id} />
+          <RotatedImage src={dataUrl} alt="" rotation={item.rotation} itemKey={item.id} onNaturalSize={freed.onNaturalSize} />
         </div>
+      )}
+      {freed.active && freed.docPage && item.file_type === "document" && (
+        // A PDF page freed like a picture: zoomed by wheel and +/-, dragged
+        // to pan; the arrow keys, Space and the buttons below turn pages.
+        <>
+          {freed.docPage.url && (
+            <div
+              className={"viewer-freed__frame viewer-freed__frame--page" + (freed.dragging ? " viewer-freed__frame--dragging" : "")}
+              style={freed.frameStyle}
+              onClick={(ev) => ev.stopPropagation()}
+              onMouseDown={(ev) => (ev.altKey ? dragOut.onMouseDown(ev) : freed.onStartDrag(ev))}
+              onClickCapture={dragOut.onClickCapture}
+            >
+              <RotatedImage src={freed.docPage.url} alt="" rotation={0} itemKey={item.id} onNaturalSize={freed.onNaturalSize} />
+            </div>
+          )}
+          {freed.docPage.pageCount > 1 && (
+            <div className="viewer-freed__pager" onClick={(ev) => ev.stopPropagation()}>
+              <button
+                type="button"
+                className="icon-btn"
+                disabled={freed.docPage.page === 0}
+                onClick={() => freed.onStepDocumentPage(-1)}
+                aria-label={t("timeline.pdfPreviousPage")}
+              >
+                ‹
+              </button>
+              <span>
+                {freed.docPage.page + 1} / {freed.docPage.pageCount}
+              </span>
+              <button
+                type="button"
+                className="icon-btn"
+                disabled={freed.docPage.page >= freed.docPage.pageCount - 1}
+                onClick={() => freed.onStepDocumentPage(1)}
+                aria-label={t("timeline.pdfNextPage")}
+              >
+                ›
+              </button>
+            </div>
+          )}
+        </>
       )}
       {!freed.active && (
         <>
@@ -329,7 +407,17 @@ export default function TimelineViewer({
                 ))}
               {item.file_type === "video" &&
                 (dataUrl ? (
-                  <VideoPlayer src={dataUrl} autoPlay className="viewer-card__video" frameOverlay={renderTimestampChip()} />
+                  <VideoPlayer
+                    key={item.id}
+                    src={dataUrl}
+                    autoPlay
+                    className="viewer-card__video"
+                    frameOverlay={renderTimestampChip()}
+                    fullscreen={false}
+                    onToggleFullscreen={freed.onExpandVideo}
+                    resumeAt={freed.videoResumeAt(item.id)}
+                    onLeave={(time) => freed.onVideoLeave(item.id, time)}
+                  />
                 ) : (
                   <span className="timeline-tile__icon timeline-tile__icon--large">🎬</span>
                 ))}
@@ -347,7 +435,15 @@ export default function TimelineViewer({
                     {t("timeline.openExternally")}
                   </button>
                 </div>
-              ) : item.file_type === "document" && !item.thumbnail_path ? (
+              ) : showPdfPages ? (
+                <PdfPages
+                  key={item.id}
+                  itemId={item.id}
+                  placeholderUrl={thumbUrl}
+                  onFree={freed.onFreeDocumentPage}
+                  onUnavailable={() => setPdfUnavailableId(item.id)}
+                />
+              ) : isTextDocument(item) ? (
                 <div className="viewer-card__text-stack" onClick={(ev) => ev.stopPropagation()}>
                   <div className="viewer-card__text" data-text-selectable>
                     {text == null ? (

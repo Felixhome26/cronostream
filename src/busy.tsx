@@ -20,6 +20,11 @@ const IGNORED_COMMANDS = new Set([
   "get_full_image_preview",
   "get_email_text_preview",
   "get_document_text_preview",
+  // PDF pages drawn while the viewer is already showing the document, and
+  // the text-page previews made in the background when a stream opens.
+  "get_pdf_page_sizes",
+  "render_pdf_page",
+  "fill_text_document_previews",
   // The date inside a file, read in the background where its choice is shown.
   "get_media_dates",
   // Verwalten → Archiv prüfen / Duplikate: own progress display.

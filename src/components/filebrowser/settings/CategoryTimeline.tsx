@@ -22,6 +22,14 @@ export default function CategoryTimeline() {
           onToggle={() => onChange({ tileDragEnabled: !settings.tileDragEnabled })}
           scopeKeys={[SETTING_KEYS.tileDrag]}
         />
+        <ToggleRow
+          id="setting-document-tile-previews"
+          label={t("settings.documentTilePreviews")}
+          hint={t("settings.documentTilePreviewsHint")}
+          on={settings.documentTilePreviews}
+          onToggle={() => onChange({ documentTilePreviews: !settings.documentTilePreviews })}
+          scopeKeys={[SETTING_KEYS.documentTilePreviews]}
+        />
       </PreferencesGroup>
       <PreferencesGroup>
         <PeekTabsField />

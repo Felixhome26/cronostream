@@ -32,6 +32,21 @@ export function isSpreadsheetFile(item: ItemInfo): boolean {
   return !!ext && SPREADSHEET_EXTS.has(ext);
 }
 
+/// A PDF entry: read in the viewer page by page (see PdfPages).
+export function isPdfItem(item: ItemInfo): boolean {
+  return item.file_type === "document" && /\.pdf$/i.test(item.stored_path);
+}
+
+/// A document the viewer shows as its extracted text (docx, odt, rtf,
+/// txt): everything that is neither a PDF, nor a legacy .doc (which only
+/// has its generated card), nor a spreadsheet. Used to go by "has no
+/// thumbnail", which stopped holding once these got text-page previews.
+export function isTextDocument(item: ItemInfo): boolean {
+  return (
+    item.file_type === "document" && !isPdfItem(item) && !isSpreadsheetFile(item) && !/\.doc$/i.test(item.stored_path)
+  );
+}
+
 // Wraps the sanitised mail body (see `email::extract_html`) in a baseline
 // stylesheet in the theme's colours before handing it to the iframe,
 // forced with `!important` on every element rather than left as a

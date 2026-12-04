@@ -41,6 +41,7 @@ const DEFAULT_SETTINGS: ProjectSettings = {
   showWeekGrid: true,
   showHourGrid: true,
   wheelViewer: true,
+  documentTilePreviews: true,
   quickHashOnIngest: true,
   quickHashUsePrefilter: true,
   earliestDateYear: 1900,
@@ -75,6 +76,7 @@ function settingWrites(patch: Partial<ProjectSettings>): { key: string; value: s
   add(SETTING_KEYS.showWeekGrid, patch.showWeekGrid?.toString());
   add(SETTING_KEYS.showHourGrid, patch.showHourGrid?.toString());
   add(SETTING_KEYS.wheelViewer, patch.wheelViewer?.toString());
+  add(SETTING_KEYS.documentTilePreviews, patch.documentTilePreviews?.toString());
   add(SETTING_KEYS.quickHashOnIngest, patch.quickHashOnIngest?.toString());
   add(SETTING_KEYS.quickHashUsePrefilter, patch.quickHashUsePrefilter?.toString());
   add(SETTING_KEYS.earliestDateYear, patch.earliestDateYear?.toString());
@@ -652,6 +654,7 @@ export default function ProjectShell({
           showWeekGrid={settings.showWeekGrid}
           showHourGrid={settings.showHourGrid}
           wheelViewer={settings.wheelViewer}
+          documentTilePreviews={settings.documentTilePreviews}
           laneOrder={settings.laneOrder}
           deleteFilesOnRemove={settings.deleteFilesOnRemove}
           searchOpen={showSearch}

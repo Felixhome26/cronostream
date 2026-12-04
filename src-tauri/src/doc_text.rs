@@ -87,11 +87,7 @@ fn extract_rtf(path: &Path) -> Result<String, String> {
     if truncated {
         return Err(crate::i18n::tr("Die RTF-Datei ist zu groß für die Textansicht.").to_string());
     }
-    // RTF is nominally 7-bit ASCII with escapes for everything else, but be
-    // lenient about stray non-UTF-8 bytes rather than failing outright.
-    let content = String::from_utf8_lossy(&bytes).into_owned();
-    let document = rtf_parser::RtfDocument::try_from(content).map_err(|e| crate::trf!("Konnte RTF nicht lesen: {e}", e = e))?;
-    Ok(document.get_text())
+    Ok(crate::rtf::text_from_rtf(&bytes))
 }
 
 /// Shared implementation for the two zip-of-XML office formats: reads one

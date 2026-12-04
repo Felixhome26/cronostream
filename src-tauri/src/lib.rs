@@ -20,6 +20,8 @@ mod disk_search_index;
 mod dropped_files;
 mod doc_card;
 mod doc_text;
+mod rtf;
+mod document_view_commands;
 mod duplicate_commands;
 mod duplicate_hash;
 mod file_ops_commands;
@@ -61,6 +63,7 @@ mod search_history;
 mod settings;
 mod similar_images;
 mod state;
+mod text_page;
 mod timeline_commands;
 mod transfer_commands;
 mod ui_theme;
@@ -706,6 +709,9 @@ pub fn run() {
             archive_check::check_archive,
             archive_check::regenerate_thumbnails,
             archive_check::regenerate_item_thumbnail,
+            archive_check::fill_text_document_previews,
+            document_view_commands::get_pdf_page_sizes,
+            document_view_commands::render_pdf_page,
             backup::check_backup_update,
             backup::start_backup_update,
             similar_images::scan_similar_images,

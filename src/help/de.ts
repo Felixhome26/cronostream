@@ -280,7 +280,7 @@ export const HELP_DE: HelpTexts = {
         {
           list: [
             "**Bilder und Videos:** Vorschaubild, beim Darüberfahren das Datum. iPhone-Fotos (HEIC/HEIF) haben noch keine Vorschau und zeigen einen Platzhalter; die Detailansicht weist darauf hin und bietet **In Standard-App öffnen**.",
-            "**Dokumente und PDFs:** zunächst ein Symbol, beim Darüberfahren die Seitenvorschau.",
+            "**Dokumente und PDFs:** Vorschau des Inhalts: bei PDFs die erste Seite, bei DOCX, ODT, RTF und TXT der Textanfang auf einer hellen Seite (für schon vorhandene Dateien wird sie beim Öffnen des Streams im Hintergrund nachgeholt). Ist **Dokumente mit Vorschau anzeigen** ausgeschaltet, zeigen sie ein Symbol und die Vorschau nur beim Darüberfahren.",
             "**Audio:** Audio-Bild mit Dateinamen.",
             "**E-Mails:** Brief-Symbol mit Absender und Datum, beim Darüberfahren Absender und Empfänger.",
             "**Tagebucheinträge:** Tagebuch-Bild mit der ersten Textzeile, dem Datum und ggf. einer Büroklammer mit der Zahl der Anhänge. Der Stift auf der Kachel öffnet den Eintrag direkt zum Bearbeiten.",
@@ -422,13 +422,14 @@ export const HELP_DE: HelpTexts = {
       title: "Bilder vergrößern und verschieben",
       blocks: [
         { p: "Mausrad nach oben (oder +) lässt das Bild aus der Karte „ausbrechen“: Es füllt die Fensterhöhe, alles andere verschwindet. Weiteres Drehen am Rad oder jedes weitere + zoomt bis zum Sechsfachen, Ziehen verschiebt das Bild." },
+        { p: "**Diaschau:** Im vergrößerten Bild springen ←/→ zum vorigen bzw. nächsten Bild, die Leertaste zum nächsten. Andere Dateiarten werden übersprungen, das Vollbild bleibt offen." },
         { p: "Zurück geht es mit Mausrad nach unten, −, Esc oder einem Klick neben das Bild." },
       ],
     },
     "detail-player": {
       title: "Video und Audio abspielen",
       blocks: [
-        { p: "Videos und Audios starten von selbst im eingebauten Player. Er hat Wiedergabe/Pause, eine Zeitleiste zum Springen, ±10 Sekunden, Lautstärke und Stummschalten, Wiedergabegeschwindigkeit von 0,5× bis 2× und bei Videos einen Vollbild-Knopf." },
+        { p: "Videos und Audios starten von selbst im eingebauten Player. Er hat Wiedergabe/Pause, eine Zeitleiste zum Springen, ±10 Sekunden, Lautstärke und Stummschalten, Wiedergabegeschwindigkeit von 0,5× bis 2× und bei Videos einen Vollbild-Knopf ⤢. Er öffnet das Video in der Vollbild-Ebene der Detailansicht, die Wiedergabe läuft an derselben Stelle weiter. Dort blättern ←/→ und die Leertaste durch Bilder und Videos (je nach Dateiarten der Navigation); Videos starten von selbst, die Leertaste springt weiter statt zu pausieren." },
         { p: "Spielt der Player ein Format nicht ab (alte WMA, WMV, DivX-AVI, Cinepak/Indeo, GSM- oder ADPCM-WAV, AMR u. a.), meldet er „Format wird für die Wiedergabe umgewandelt…“. Die Datei wird einmalig mit ffmpeg nach WebM (VP9/Opus) umgewandelt und die Kopie abgespielt. Die Kopien liegen im Cache-Ordner des Rechners (höchstens 2 GB), das Original im Stream bleibt unverändert." },
       ],
     },
@@ -437,7 +438,8 @@ export const HELP_DE: HelpTexts = {
       blocks: [
         {
           list: [
-            "**PDFs und Dokumente:** Vorschau bzw. der ausgelesene Text, dazu **In Standard-App öffnen**. Ließ sich kein Text lesen, steht das dort.",
+            "**PDFs:** werden direkt in der Detailansicht angezeigt, alle Seiten untereinander zum Scrollen. Ein Doppelklick auf eine Seite holt sie ins Vollbild wie ein Bild: Mausrad oder +/− zoomen, Ziehen verschiebt, ←/→, Leertaste, Bild↑/↓ und die Knöpfe ‹ › blättern durch die Seiten. **In Standard-App öffnen** erscheint nur, wenn das PDF nicht lesbar ist (beschädigt oder mit Passwort).",
+            "**Andere Dokumente:** der ausgelesene Text, dazu **In Standard-App öffnen**. Ließ sich kein Text lesen, steht das dort.",
             "**E-Mails (.eml, Outlook-.msg):** Kopf mit Betreff, Von, An, Cc und Datum, darunter der Text. Rechts stehen unter **Anhänge** alle Anhänge mit Größe. Ein Klick öffnet einen Anhang im Standardprogramm. In die Mail eingebettete Bilder (im HTML oder als Anhang, auf den der Text verweist) werden angezeigt, höchstens 25 MB je Mail. Bilder aus dem Internet bleiben gesperrt. Links im Text (Webadressen, E-Mail-Adressen, Telefonnummern) öffnen sich beim Klick im Standardprogramm, Webseiten also im Browser.",
             "**Sonstige Dateien:** Name und **In Standard-App öffnen**. Ist die Datei ein Programm oder Skript (.exe, .bat, .sh, .desktop, .lnk …), fragt vorher ein Dialog, ob sie wirklich geöffnet werden soll. Das gilt für alle Stellen, an denen Dateien extern geöffnet werden (Zeitleiste, E-Mail- und Tagebuch-Anhänge, Dateibrowser).",
             "**Tagebucheinträge** öffnen ihren eigenen Dialog.",
@@ -994,7 +996,7 @@ export const HELP_DE: HelpTexts = {
           list: [
             "**System & Sprache:** Sprache der Oberfläche, Erscheinungsbild (Farbschema **Hell** oder **Dunkel**, ab Werk Dunkel; gilt für den ganzen Rechner, Ablage und Programmsymbol folgen mit; auch oben rechts auf dem Startbildschirm umstellbar), Start (Willkommensbildschirm, Startmenü, Desktop, Ablage, Autostart) und Deinstallieren.",
             "**Dateien & Duplikate:** Arbeitskopie beim Entfernen, Duplikat-Erkennung, frühestes Jahr, Sprung zur Duplikat-Verwaltung.",
-            "**Zeitleiste & Spuren:** Reihenfolge der Spuren, Datum durch Verschieben von Kacheln, Mini-Vorschau der Zeitleiste.",
+            "**Zeitleiste & Spuren:** Reihenfolge der Spuren, Datum durch Verschieben von Kacheln, Mini-Vorschau der Zeitleiste, Dokumente mit Vorschau.",
             "**Stapel & Zoom:** Auslöser, Aktion und Zoom-Bremse der Stapel, Mauszeiger folgt dem aufgeklappten Stapel.",
             "**Medien & Detailansicht:** Navigation in der Detailansicht, Zeitstempel im Bild, Video-Vorschaubild.",
             "**Privatsphäre:** der Privatmodus.",
@@ -1061,6 +1063,7 @@ export const HELP_DE: HelpTexts = {
             "**Spuren-Reihenfolge & Sichtbarkeit:** die Spuren am Griff ⋮⋮ ziehen oder mit den Pfeilknöpfen umsortieren. **Standardreihenfolge wiederherstellen** setzt zurück. Spuren ohne Inhalt werden automatisch ausgeblendet.",
             "**Datum durch Verschieben von Kacheln ändern** (aus): Kacheln lassen sich waagerecht an ein neues Datum ziehen. Aus heißt: Ziehen verschiebt die Zeitleiste.",
             "**Mini-Vorschau der Zeitleiste** (ab Werk nur Datei-Operationen): je Ansicht des Werkzeugkastens ein Schalter, ob die schwebende Vorschau samt Zurück-Schaltfläche erscheint.",
+            "**Dokumente mit Vorschau anzeigen** (an): Dokument-Kacheln zeigen den Inhalt (erste PDF-Seite, Textanfang) statt des Schriftrollen-Symbols. Aus heißt: Symbol, die Vorschau erscheint nur beim Darüberfahren.",
           ],
         },
       ],
@@ -1211,6 +1214,8 @@ export const HELP_DE: HelpTexts = {
             ["Entf", "Datei entfernen und zur nächsten springen"],
             ["+ / −, Mausrad", "Bild vergrößern / verkleinern"],
             ["Ziehen", "vergrößertes Bild verschieben"],
+            ["← / →, Leertaste", "im vergrößerten Bild bzw. Video-Vollbild: voriges / nächstes Bild oder Video"],
+            ["Doppelklick auf eine PDF-Seite", "Seite im Vollbild zoomen; dort blättern ←/→, Leertaste, Bild↑/↓"],
             ["Alt+Ziehen", "vergrößertes Bild in ein anderes Programm ziehen"],
             ["Enter / Esc", "Namens- oder Datumsfeld übernehmen / abbrechen"],
             ["Esc", "Zoom verlassen bzw. Detailansicht schließen"],

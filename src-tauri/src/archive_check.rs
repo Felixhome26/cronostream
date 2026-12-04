@@ -367,6 +367,9 @@ fn regenerate_one(stored: &Path, thumb: &Path, kind: &str, frame_percent: f64) -
     crate::safe_io::catch_panic(|| match FileKind::from_str(kind) {
         Some(FileKind::Image) => crate::preview::store_image_thumbnail(stored, thumb),
         Some(FileKind::Video) => crate::video_preview::extract_frame(stored, frame_percent, thumb),
+        Some(FileKind::Document) if crate::text_page::supports(stored) => {
+            crate::doc_text::extract_text(stored).and_then(|text| crate::text_page::render_text_page(&text, thumb))
+        }
         Some(FileKind::Document) if thumb.extension().is_some() => {
             crate::pdf_preview::render_first_page(stored, &thumb.with_extension("")).and_then(|written| {
                 if written == thumb {
@@ -476,11 +479,7 @@ pub async fn regenerate_item_thumbnail(app: AppHandle, id: String) -> Result<Str
             return Err(crate::i18n::tr("Datei nicht gefunden").to_string());
         }
         // An entry without a thumbnail gets one under the usual year/month.
-        let wanted = thumb.clone().unwrap_or_else(|| {
-            let month_dir = stored.parent().and_then(|dir| dir.strip_prefix(project_root.join("originals")).ok());
-            let short_id = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
-            project_root.join("thumbnails").join(month_dir.unwrap_or(Path::new("0000/00"))).join(format!("{short_id}.jpg"))
-        });
+        let wanted = thumb.clone().unwrap_or_else(|| new_thumbnail_path(&project_root, &stored));
         if !inside_thumbnails(&project_root, &wanted) {
             return Err(crate::i18n::tr("Vorschaubild liegt außerhalb des Vorschau-Ordners").to_string());
         }
@@ -494,7 +493,10 @@ pub async fn regenerate_item_thumbnail(app: AppHandle, id: String) -> Result<Str
         let rendered = if FileKind::from_str(&kind) == Some(FileKind::Document) && crate::items::is_legacy_doc(&stored) {
             let title = crate::items::filename_without_extension(Path::new(&original_filename));
             crate::safe_io::catch_panic(|| crate::doc_card::render_doc_card(&title, &meta, &fresh))
-        } else if FileKind::from_str(&kind) == Some(FileKind::Document) && !crate::items::is_pdf(&stored) {
+        } else if FileKind::from_str(&kind) == Some(FileKind::Document)
+            && !crate::items::is_pdf(&stored)
+            && !crate::text_page::supports(&stored)
+        {
             Err(String::new())
         } else {
             regenerate_one(&stored, &fresh, &kind, percent)
@@ -521,6 +523,86 @@ pub async fn regenerate_item_thumbnail(app: AppHandle, id: String) -> Result<Str
             }
         }
         Ok(wanted_text)
+    })
+    .await
+    .map_err(|e| crate::trf!("Hintergrund-Aufgabe fehlgeschlagen: {e}", e = e))?
+}
+
+/// Where a new thumbnail for `stored` goes: under the same year/month as
+/// its original, named by a fresh random short id.
+fn new_thumbnail_path(project_root: &Path, stored: &Path) -> PathBuf {
+    let month_dir = stored.parent().and_then(|dir| dir.strip_prefix(project_root.join("originals")).ok());
+    let short_id = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
+    project_root.join("thumbnails").join(month_dir.unwrap_or(Path::new("0000/00"))).join(format!("{short_id}.jpg"))
+}
+
+/// Gives the open stream's text documents (docx/odt/rtf/txt) that were
+/// added before text pages existed their page preview, drawn from the text
+/// already stored with them — nothing is read from the originals. Entries
+/// whose text was empty or unreadable at import stay without one. Run in
+/// the background when a stream opens; returns `(id, thumbnail path)` for
+/// each one made, so the timeline can show them without reloading. Hidden
+/// entries (Privatmodus) are left for a later open, as in
+/// `regenerate_thumbnails`.
+#[tauri::command]
+pub async fn fill_text_document_previews(app: AppHandle) -> Result<Vec<(String, String)>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppStateHandle>();
+        let (project_root, rows) = {
+            let guard = state.lock().map_err(|e| e.to_string())?;
+            let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
+            let mut stmt = current
+                .conn
+                .prepare(
+                    "SELECT id, stored_path, extracted_text FROM items
+                     WHERE removed_at IS NULL AND file_type = 'document' AND thumbnail_path IS NULL
+                       AND extracted_text IS NOT NULL AND extracted_text <> ''",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows: Vec<(String, String, String)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<_, _>>()
+                .map_err(|e| e.to_string())?;
+            let hidden = crate::privacy::hidden_ids(current, crate::privacy::Surface::Views)?.unwrap_or_default();
+            let rows = rows
+                .into_iter()
+                .filter(|(id, stored, _)| !hidden.contains(id) && crate::text_page::supports(Path::new(stored)))
+                .collect::<Vec<_>>();
+            (current.path.clone(), rows)
+        };
+        let mut made = Vec::new();
+        for (id, stored, text) in rows {
+            let thumb = new_thumbnail_path(&project_root, Path::new(&stored));
+            if !inside_thumbnails(&project_root, &thumb) {
+                continue;
+            }
+            if crate::safe_io::catch_panic(|| crate::text_page::render_text_page(&text, &thumb)).is_err() {
+                let _ = std::fs::remove_file(&thumb);
+                continue;
+            }
+            made.push((id, thumb.to_string_lossy().into_owned()));
+        }
+        if made.is_empty() {
+            return Ok(made);
+        }
+        let guard = crate::state::lock_project(&state, &project_root)?;
+        let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
+        let mut recorded = Vec::new();
+        for (id, thumb) in made {
+            // Only where the entry still has none: a regeneration or a file
+            // swap that ran meanwhile keeps its own.
+            let changed = current
+                .conn
+                .execute("UPDATE items SET thumbnail_path = ?1 WHERE id = ?2 AND thumbnail_path IS NULL", params![thumb, id])
+                .map_err(|e| e.to_string())?;
+            if changed == 1 {
+                recorded.push((id, thumb));
+            } else {
+                let _ = std::fs::remove_file(&thumb);
+            }
+        }
+        Ok(recorded)
     })
     .await
     .map_err(|e| crate::trf!("Hintergrund-Aufgabe fehlgeschlagen: {e}", e = e))?

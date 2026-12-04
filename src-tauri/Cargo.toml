@@ -45,7 +45,6 @@ fax = "0.2"
 fast_image_resize = { version = "6.1.0", features = ["image"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 quick-xml = "0.41"
-rtf-parser = { version = "0.4", default-features = false }
 imageproc = { version = "0.27", default-features = false, features = ["text"] }
 ab_glyph = "0.2"
 tiny_http = "0.12"

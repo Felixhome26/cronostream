@@ -97,3 +97,41 @@ pub fn extract_text(source: &Path) -> Result<String, String> {
         .collect();
     Ok(pages.join("\n\n").trim().to_string())
 }
+
+/// Every page's size in PDF points (width, height), in order — enough for
+/// the viewer to lay out the whole document before any page is drawn.
+pub fn page_sizes(source: &Path) -> Result<Vec<(f32, f32)>, String> {
+    let document = pdfium()?
+        .load_pdf_from_file(source, None)
+        .map_err(|e| crate::trf!("PDF konnte nicht geöffnet werden: {e}", e = e))?;
+    Ok(document
+        .pages()
+        .iter()
+        .map(|page| (page.width().value, page.height().value))
+        .collect())
+}
+
+/// Renders one page (0-based) `target_width` pixels wide and returns it as
+/// JPEG bytes — the in-app document view draws each page this way, lazily,
+/// as it scrolls into sight.
+pub fn render_page_jpeg(source: &Path, index: i32, target_width: i32) -> Result<Vec<u8>, String> {
+    let document = pdfium()?
+        .load_pdf_from_file(source, None)
+        .map_err(|e| crate::trf!("PDF konnte nicht geöffnet werden: {e}", e = e))?;
+    let page = document.pages().get(index).map_err(|e| crate::trf!("PDF hat keine Seite: {e}", e = e))?;
+    // A very tall page (a receipt roll) must not turn into a bitmap of
+    // hundreds of megapixels: its height is capped at three widths' worth.
+    let config = PdfRenderConfig::new()
+        .set_target_width(target_width)
+        .set_maximum_height(target_width.saturating_mul(3));
+    let image = page
+        .render_with_config(&config)
+        .and_then(|bitmap| bitmap.as_image())
+        .map_err(|e| crate::trf!("Konnte keine PDF-Vorschau erzeugen: {e}", e = e))?;
+    let mut bytes = Vec::new();
+    image
+        .into_rgb8()
+        .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Jpeg)
+        .map_err(|e| crate::trf!("Konnte PDF-Vorschau nicht speichern: {e}", e = e))?;
+    Ok(bytes)
+}

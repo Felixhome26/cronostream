@@ -112,6 +112,12 @@ pub(crate) const SHOW_HOUR_GRID_KEY: &str = "show_hour_grid";
 /// means on. Purely an input choice read by the frontend.
 pub(crate) const WHEEL_VIEWER_KEY: &str = "wheel_viewer";
 
+/// Key for "Dokumente mit Vorschau statt Symbol": whether the timeline's
+/// document tiles show the rendered preview (PDF page, text page) or the
+/// scroll icon. A missing row means on. Purely a display choice read by the
+/// frontend.
+pub(crate) const DOCUMENT_TILE_PREVIEWS_KEY: &str = "document_tile_previews";
+
 /// Key for the file browser views that show the floating timeline preview
 /// ("Peek") and its way back, comma-separated view names. An empty value is
 /// real ("nowhere"), not unset; unset means the default, Datei-Operationen.
@@ -140,6 +146,7 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
     (SHOW_WEEK_GRID_KEY, app_settings::SCOPE_PROJECT),
     (SHOW_HOUR_GRID_KEY, app_settings::SCOPE_PROJECT),
     (WHEEL_VIEWER_KEY, app_settings::SCOPE_PROJECT),
+    (DOCUMENT_TILE_PREVIEWS_KEY, app_settings::SCOPE_PROJECT),
     (LANE_ORDER_KEY, app_settings::SCOPE_PROJECT),
     (PEEK_TABS_KEY, app_settings::SCOPE_APP),
     (timeline_commands::DELETE_FILES_ON_REMOVE_KEY, app_settings::SCOPE_PROJECT),
@@ -223,6 +230,7 @@ pub struct ProjectSettings {
     pub show_week_grid: bool,
     pub show_hour_grid: bool,
     pub wheel_viewer: bool,
+    pub document_tile_previews: bool,
     pub quick_hash_on_ingest: bool,
     pub quick_hash_use_prefilter: bool,
     pub earliest_date_year: i32,
@@ -258,6 +266,7 @@ pub fn get_project_settings(app: AppHandle, state: State<AppStateHandle>) -> Res
     let show_week_grid = flag(SHOW_WEEK_GRID_KEY, true)?;
     let show_hour_grid = flag(SHOW_HOUR_GRID_KEY, true)?;
     let wheel_viewer = flag(WHEEL_VIEWER_KEY, true)?;
+    let document_tile_previews = flag(DOCUMENT_TILE_PREVIEWS_KEY, true)?;
     let quick_hash_on_ingest = flag(items::QUICK_HASH_ON_INGEST_KEY, true)?;
     let quick_hash_use_prefilter = flag(items::QUICK_HASH_PREFILTER_KEY, true)?;
 
@@ -326,6 +335,7 @@ pub fn get_project_settings(app: AppHandle, state: State<AppStateHandle>) -> Res
         show_week_grid,
         show_hour_grid,
         wheel_viewer,
+        document_tile_previews,
         quick_hash_on_ingest,
         quick_hash_use_prefilter,
         earliest_date_year,

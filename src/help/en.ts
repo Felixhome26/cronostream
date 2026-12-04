@@ -279,7 +279,7 @@ export const HELP_EN: HelpTexts = {
         {
           list: [
             "**Images and videos:** thumbnail, the date on hover. iPhone photos (HEIC/HEIF) have no preview yet and show a placeholder; the detail view says so and offers **Open in default app**.",
-            "**Documents and PDFs:** an icon at first, the page preview on hover.",
+            "**Documents and PDFs:** a preview of the content: the first page for PDFs, the start of the text on a light page for DOCX, ODT, RTF and TXT (for files already in the stream it is made in the background when the stream opens). With **Show documents with preview** switched off, they show an icon and the preview only on hover.",
             "**Audio:** audio image with the file name.",
             "**Emails:** envelope icon with sender and date, sender and recipient on hover.",
             "**Diary entries:** diary image with the first line of text, the date and, if any, a paper clip with the number of attachments. The pencil on the tile opens the entry straight for editing.",
@@ -421,13 +421,14 @@ export const HELP_EN: HelpTexts = {
       title: "Enlarge and pan images",
       blocks: [
         { p: "Mouse wheel up (or +) lets the image “break out” of the card: it fills the window height and everything else disappears. Turning the wheel further or pressing + again zooms up to six times, dragging pans the image." },
+        { p: "**Slideshow:** In the enlarged image, ←/→ go to the previous or next image, Space to the next. Other kinds of file are skipped, and the fullscreen view stays open." },
         { p: "Mouse wheel down, −, Esc or a click next to the image returns to normal." },
       ],
     },
     "detail-player": {
       title: "Play video and audio",
       blocks: [
-        { p: "Videos and audio start playing in the built-in player on their own. It has play/pause, a seek bar, ±10 seconds, volume and mute, playback speed from 0.5× to 2× and, for videos, a fullscreen button." },
+        { p: "Videos and audio start playing in the built-in player on their own. It has play/pause, a seek bar, ±10 seconds, volume and mute, playback speed from 0.5× to 2× and, for videos, a fullscreen button ⤢. It opens the video in the detail view's fullscreen layer, and playback continues at the same point. There, ←/→ and Space step through images and videos (according to the file types chosen for navigation); videos start on their own, and Space moves on instead of pausing." },
         { p: "If the player cannot play a format (old WMA, WMV, DivX AVI, Cinepak/Indeo, GSM or ADPCM WAV, AMR and others), it says “Converting the format for playback…”. The file is converted once with ffmpeg to WebM (VP9/Opus) and the copy is played. The copies live in the computer's cache folder (2 GB at most); the original in the stream stays unchanged." },
       ],
     },
@@ -436,7 +437,8 @@ export const HELP_EN: HelpTexts = {
       blocks: [
         {
           list: [
-            "**PDFs and documents:** preview or the extracted text, plus **Open in default app**. If no text could be read, it says so.",
+            "**PDFs:** shown right in the detail view, all pages one below the other for scrolling. Double-clicking a page brings it to fullscreen like an image: mouse wheel or +/− zoom, dragging pans, ←/→, Space, Page Up/Down and the ‹ › buttons step through the pages. **Open in default app** only appears if the PDF can't be read (damaged or password-protected).",
+            "**Other documents:** the extracted text, plus **Open in default app**. If no text could be read, it says so.",
             "**Emails (.eml, Outlook .msg):** header with subject, from, to, cc and date, then the text. On the right, **Attachments** lists all attachments with their size; a click opens one in its default program. Images embedded in the mail (in the HTML or as an attachment the text refers to) are shown, 25 MB per mail at most. Images from the internet stay blocked. Links in the text (web addresses, email addresses, phone numbers) open in the default program on click, web pages in the browser.",
             "**Other files:** name and **Open in default app**. If the file is a program or script (.exe, .bat, .sh, .desktop, .lnk …), a dialog first asks whether it should really be opened. This applies everywhere files are opened externally (timeline, email and diary attachments, file browser).",
             "**Diary entries** open their own dialog.",
@@ -993,7 +995,7 @@ export const HELP_EN: HelpTexts = {
           list: [
             "**System & language:** interface language, appearance (color scheme **Light** or **Dark**, dark by default; applies to the whole computer, the drop box and the program icon follow; can also be switched at the top right of the start screen), startup (welcome screen, start menu, desktop, drop box, autostart) and uninstalling.",
             "**Files & duplicates:** working copy on removal, duplicate detection, earliest year, shortcut to the duplicate manager.",
-            "**Timeline & lanes:** lane order, changing the date by dragging tiles, mini timeline preview.",
+            "**Timeline & lanes:** lane order, changing the date by dragging tiles, mini timeline preview, documents with preview.",
             "**Stacks & Zoom:** trigger, action and zoom brake of the stacks, pointer follows the opened stack.",
             "**Media & detail view:** navigation in the detail view, timestamp overlay, video thumbnail.",
             "**Privacy:** private mode.",
@@ -1060,6 +1062,7 @@ export const HELP_EN: HelpTexts = {
             "**Lane order & visibility:** reorder the lanes by dragging the ⋮⋮ handle or with the arrow buttons. **Reset to default order** resets it. Lanes without content are hidden automatically.",
             "**Change date by dragging tiles** (off): tiles can be dragged sideways to a new date. Off means dragging moves the timeline.",
             "**Mini timeline preview** (File operations only by default): one switch per toolbox view for whether the floating preview and its back button appear.",
+            "**Show documents with preview** (on): document tiles show their content (first PDF page, start of the text) instead of the scroll icon. Off means: icon, with the preview only on hover.",
           ],
         },
       ],
@@ -1210,6 +1213,8 @@ export const HELP_EN: HelpTexts = {
             ["Delete", "Remove the file and go to the next one"],
             ["+ / −, mouse wheel", "Enlarge / shrink the image"],
             ["Drag", "Pan the enlarged image"],
+            ["← / →, Space", "Enlarged image or video fullscreen: previous / next image or video"],
+            ["Double-click a PDF page", "Zoom the page full screen; there ←/→, Space, Page Up/Down step through pages"],
             ["Alt+drag", "Drag the enlarged image into another program"],
             ["Enter / Esc", "Apply / cancel the name or date field"],
             ["Esc", "Leave the zoom or close the detail view"],

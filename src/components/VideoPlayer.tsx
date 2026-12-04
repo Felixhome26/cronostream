@@ -13,16 +13,54 @@ interface Props {
   // needs to sit on the frame the same way it sits on a photo, not float in
   // the control bar's own space.
   frameOverlay?: ReactNode;
+  // When given, the fullscreen button calls this instead of the browser's
+  // own element fullscreen, and `fullscreen` says which state to show — the
+  // detail view uses it for its own fullscreen layer, which stays open
+  // while stepping from file to file.
+  fullscreen?: boolean;
+  onToggleFullscreen?: () => void;
+  /// Start position in seconds, applied once when the player mounts.
+  resumeAt?: number;
+  /// Called on unmount with the position the video had reached.
+  onLeave?: (time: number) => void;
 }
 
 // Custom-styled replacement for the native <video controls> element — same
 // control bar as AudioPlayer (see useMediaControls/MediaControlsBar), plus
 // the video frame itself, click-to-toggle-play, and a fullscreen button.
-export default function VideoPlayer({ src, autoPlay, className, onEnded, frameOverlay }: Props) {
+export default function VideoPlayer({
+  src,
+  autoPlay,
+  className,
+  onEnded,
+  frameOverlay,
+  fullscreen: fullscreenProp,
+  onToggleFullscreen,
+  resumeAt,
+  onLeave,
+}: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const controls = useMediaControls(videoRef, src, "VideoPlayer", onEnded);
-  const [fullscreen, setFullscreen] = useState(false);
+  const [browserFullscreen, setFullscreen] = useState(false);
+  const fullscreen = onToggleFullscreen ? !!fullscreenProp : browserFullscreen;
+
+  // Mount-only on purpose: resumeAt/onLeave belong to this one mount (the
+  // caller remounts the player per file via `key`).
+  const onLeaveRef = useRef(onLeave);
+  onLeaveRef.current = onLeave;
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (resumeAt && resumeAt > 0) {
+      const seek = () => {
+        video.currentTime = resumeAt;
+      };
+      if (video.readyState >= 1) seek();
+      else video.addEventListener("loadedmetadata", seek, { once: true });
+    }
+    return () => onLeaveRef.current?.(video.currentTime);
+  }, []);
 
   useEffect(() => {
     const onFullscreenChange = () => setFullscreen(document.fullscreenElement === containerRef.current);
@@ -31,12 +69,14 @@ export default function VideoPlayer({ src, autoPlay, className, onEnded, frameOv
   }, []);
 
   const toggleFullscreen = useCallback(() => {
-    if (document.fullscreenElement) {
+    if (onToggleFullscreen) {
+      onToggleFullscreen();
+    } else if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
     } else {
       containerRef.current?.requestFullscreen().catch(() => {});
     }
-  }, []);
+  }, [onToggleFullscreen]);
 
   // object-fit: contain can letterbox the video inside its box, but the
   // <video> element's hit area always covers the full box. Only treat a

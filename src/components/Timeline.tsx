@@ -115,7 +115,7 @@ import {
   type FileTypeFilter,
   type LaneType,
 } from "../utils/timeline/lanes";
-import { effectiveName, emailSenderAddress, formatMetaDate, isSpreadsheetFile } from "../utils/timeline/itemText";
+import { effectiveName, emailSenderAddress, formatMetaDate, isTextDocument } from "../utils/timeline/itemText";
 import SearchResultsList from "./timeline/SearchResultsList";
 import SelectionBar from "./timeline/SelectionBar";
 import TileContextMenu, { type ContextMenuState } from "./timeline/TileContextMenu";
@@ -132,6 +132,7 @@ import ClusterOverlay, { type ClusterSource } from "./timeline/ClusterOverlay";
 import ThumbImg from "./timeline/ThumbImg";
 import { previewVersions } from "../utils/timeline/preview";
 import TimelineViewer from "./timeline/TimelineViewer";
+import { renderPdfPage, type PdfPageSizes } from "./timeline/PdfPages";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { useViewerEdits } from "./timeline/useViewerEdits";
 
@@ -141,6 +142,9 @@ import { useViewerEdits } from "./timeline/useViewerEdits";
 // without letting it run away unbounded).
 const FREED_ZOOM_STEP = 1.15;
 const FREED_MAX_SCALE = 6;
+/// Widest rendition of a freed PDF page — the backend's own cap
+/// (`document_view_commands::MAX_PAGE_WIDTH`).
+const DOC_FREED_MAX_WIDTH = 3200;
 
 // Keeps the freed image's pan offset within whatever range still leaves the
 // viewport fully covered at the given scale — called both while dragging
@@ -354,6 +358,10 @@ interface TimelineProps {
    *  stack's preview (one step forward) and closes it again (several steps
    *  back in a row). On by default. */
   wheelViewer?: boolean;
+  /** Settings, "Kacheln": document tiles show their rendered preview (PDF
+   *  page, text page) at rest instead of the scroll icon. Off brings back
+   *  the icon, with the preview revealed only on hover. On by default. */
+  documentTilePreviews?: boolean;
   /** Settings, "Spuren": the four type groups top to bottom. Holds all
    *  four; which lanes actually get drawn follows from what the stream
    *  holds. Defaults to the order the timeline has always used. */
@@ -479,6 +487,7 @@ export default function Timeline({
   showWeekGrid = true,
   showHourGrid = true,
   wheelViewer = true,
+  documentTilePreviews = true,
   laneOrder: laneOrderProp,
   deleteFilesOnRemove = false,
   searchOpen = false,
@@ -607,7 +616,20 @@ export default function Timeline({
   // Derived from imgNatural/rotation — needed early (effect deps, zoom/pan
   // clamping) rather than down by the JSX, which is why it isn't computed
   // inline there like freedHeightPx/freedFrameStyle are.
-  const freedSwapped = viewerItem?.rotation === 90 || viewerItem?.rotation === 270;
+  const freedSwapped = viewerItem?.file_type === "image" && (viewerItem.rotation === 90 || viewerItem.rotation === 270);
+  // A PDF page freed the same way as a picture (double-click on a page in
+  // the viewer): which page, every page's size (for the aspect before the
+  // rendition arrives, and for stepping), and the rendition's object URL.
+  // `hiRes` marks the second, sharper rendition made once the zoom goes
+  // past what the first one covers.
+  const [docFreed, setDocFreed] = useState<{
+    itemId: string;
+    page: number;
+    sizes: PdfPageSizes;
+    url: string | null;
+    hiRes: boolean;
+  } | null>(null);
+  const docFreedRequest = useRef(0);
   const freedAspect = imgNatural ? (freedSwapped ? imgNatural.h / imgNatural.w : imgNatural.w / imgNatural.h) : null;
   // The detail view's name, date and note drafts (see useViewerEdits). The
   // parts the timeline itself needs — resetting them when another file is
@@ -927,6 +949,22 @@ export default function Timeline({
         setItemsFetched(true);
       });
   }, []);
+
+  // Text documents added before they got page previews (docx/odt/rtf/txt)
+  // get them now, once per opened stream, in the background; the tiles
+  // pick them up without a reload.
+  const textPreviewsFilled = useRef(false);
+  useEffect(() => {
+    if (!itemsFetched || textPreviewsFilled.current) return;
+    textPreviewsFilled.current = true;
+    invoke<[string, string][]>("fill_text_document_previews")
+      .then((made) => {
+        if (made.length === 0) return;
+        const byId = new Map(made);
+        setItems((prev) => prev.map((i) => (byId.has(i.id) ? { ...i, thumbnail_path: byId.get(i.id) ?? null } : i)));
+      })
+      .catch(() => {});
+  }, [itemsFetched]);
 
   // Set before the reload the same bump triggers: effects run in this order,
   // and the reload can only answer after both have.
@@ -3787,10 +3825,10 @@ export default function Timeline({
   // Shared by the cluster grid's small tiles, its enlarged hero, and the
   // main timeline tile's own thumb (see visibleItems.map below) so all
   // three render a given item identically. `isHovered` governs the
-  // document reveal-on-hover behaviour.
+  // document reveal-on-hover behaviour when the preview setting is off.
   function renderClusterThumb(item: ItemInfo, isHovered: boolean) {
     if (item.file_type === "document") {
-      return thumbs[item.id] && isHovered ? (
+      return thumbs[item.id] && (documentTilePreviews || isHovered) ? (
         <ThumbImg src={thumbs[item.id]} alt="" />
       ) : (
         <img src={scrollIcon} alt="" className="timeline-tile__doc-icon" />
@@ -3825,6 +3863,70 @@ export default function Timeline({
     setFreed(false);
     setFreedScale(1);
     setPan({ x: 0, y: 0 });
+    docFreedRequest.current++;
+    setDocFreed(null);
+  }
+
+  // Frees one PDF page to the full-screen layer, or moves the freed layer
+  // on to another page (back at the baseline). The first rendition covers
+  // twice the viewport height, so zooming in a little stays sharp; see the
+  // effect below for the sharper one.
+  function freeDocumentPage(page: number, sizes: PdfPageSizes) {
+    if (!viewerItem || page < 0 || page >= sizes.length) return;
+    const itemId = viewerItem.id;
+    const [w, h] = sizes[page];
+    const requestId = ++docFreedRequest.current;
+    setFreed(true);
+    setFreedScale(1);
+    setPan({ x: 0, y: 0 });
+    setImgNatural({ w, h });
+    setDocFreed({ itemId, page, sizes, url: null, hiRes: false });
+    const width = Math.min(DOC_FREED_MAX_WIDTH, window.innerHeight * window.devicePixelRatio * 2 * (w / h));
+    renderPdfPage(itemId, page, width)
+      .then((url) => {
+        if (docFreedRequest.current !== requestId) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        setDocFreed((prev) => (prev && prev.itemId === itemId && prev.page === page ? { ...prev, url } : prev));
+      })
+      .catch(() => {});
+  }
+
+  // Zoomed in past the first rendition: the page is drawn once more at the
+  // widest size served, so small print can still be read.
+  useEffect(() => {
+    if (!docFreed || docFreed.hiRes || !docFreed.url || freedScale < 1.9) return;
+    const { itemId, page } = docFreed;
+    const requestId = docFreedRequest.current;
+    setDocFreed((prev) => (prev ? { ...prev, hiRes: true } : prev));
+    renderPdfPage(itemId, page, DOC_FREED_MAX_WIDTH)
+      .then((url) => {
+        if (docFreedRequest.current !== requestId) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        setDocFreed((prev) => (prev && prev.itemId === itemId && prev.page === page ? { ...prev, url } : prev));
+      })
+      .catch(() => {});
+  }, [docFreed, freedScale]);
+
+  // Every rendition is let go as soon as it is replaced or the layer closes.
+  useEffect(() => {
+    const url = docFreed?.url;
+    return () => {
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [docFreed?.url]);
+
+  // A video moves between the card and the freed layer by remounting its
+  // player; the one leaving reports its playback position here so the
+  // other carries on from there. Cleared whenever another file opens.
+  const videoResumeRef = useRef<{ id: string; time: number } | null>(null);
+  function expandVideo() {
+    setFreed(true);
+    setFreedScale(1);
+    setPan({ x: 0, y: 0 });
   }
 
   // `navFilter` is set only when opening from a cluster grid — see its tile
@@ -3837,6 +3939,7 @@ export default function Timeline({
     item: ItemInfo,
     navFilter: FileTypeFilter | null = null,
     navScope: Set<string> | null = null,
+    keepFreed = false,
   ) {
     // A diary entry has no file to show in the viewer — it opens its own
     // dialog, read-only until the pencil is pressed.
@@ -3872,7 +3975,15 @@ export default function Timeline({
     setDateDraft(toDatetimeLocalValue(item.resolved_timestamp));
     setDateEditing(false);
     setImgNatural(null);
-    collapseFreed();
+    videoResumeRef.current = null;
+    if (keepFreed && (item.file_type === "image" || item.file_type === "video")) {
+      // Slideshow in the freed view: the next picture or video opens freed
+      // as well, back at the baseline (fit to the viewport height, centered).
+      setFreedScale(1);
+      setPan({ x: 0, y: 0 });
+    } else {
+      collapseFreed();
+    }
 
     if (item.file_type === "audio" || item.file_type === "video") {
       // Streamed via the local media server rather than base64-over-IPC
@@ -3900,14 +4011,14 @@ export default function Timeline({
       setViewerDataUrl(null);
     }
 
-    // Word/ODT/RTF/txt items have no thumbnail — their full extracted text
-    // is fetched on demand instead (not shipped with list_items, which
+    // Word/ODT/RTF/txt items show their full extracted text, fetched on
+    // demand (not shipped with list_items, which
     // would otherwise ship every document's whole text on every load).
     // E-mails reuse the exact same `get_item_text` call for their plain-text
     // fallback (their `extracted_text` is populated the same way, see
     // `email::extract_plain_text`), plus a second fetch for the sanitised
     // HTML body, which is never shipped with `list_items` either.
-    if ((item.file_type === "document" && !item.thumbnail_path && !isSpreadsheetFile(item)) || item.file_type === "email") {
+    if (isTextDocument(item) || item.file_type === "email") {
       setViewerText(null);
       const text = await invoke<string | null>("get_item_text", { id: item.id }).catch(() => null);
       if (viewerRequestId.current !== requestId) return;
@@ -4015,6 +4126,23 @@ export default function Timeline({
     if (index === -1) return;
     const target = viewerNavPool[index + direction];
     if (target) openViewer(target, viewerNavFilter, viewerNavScope);
+  }
+
+  // Slideshow stepping while the image or video is freed to fullscreen:
+  // skips everything in the nav pool that isn't a picture or video (the pool
+  // already honours the viewer's type selection), and keeps the freed layer
+  // open on the next one. Nothing happens at either end.
+  function goToAdjacentSlide(direction: -1 | 1) {
+    if (!viewerItem) return;
+    const index = viewerNavPool.findIndex((i) => i.id === viewerItem.id);
+    if (index === -1) return;
+    for (let i = index + direction; i >= 0 && i < viewerNavPool.length; i += direction) {
+      const target = viewerNavPool[i];
+      if (target.file_type === "image" || target.file_type === "video") {
+        openViewer(target, viewerNavFilter, viewerNavScope, true);
+        return;
+      }
+    }
   }
 
   // Opens the cluster overlay for a year, month, week or day, used by clicking
@@ -4407,7 +4535,9 @@ export default function Timeline({
   }
 
   function handleImageWheel(ev: ReactWheelEvent<HTMLDivElement>) {
-    if (!viewerItem || viewerItem.file_type !== "image") return;
+    if (!viewerItem) return;
+    // A PDF page zooms only once freed: in the card the wheel scrolls its pages.
+    if (viewerItem.file_type !== "image" && !(docFreed && freed)) return;
     ev.preventDefault();
     if (performance.now() < wheelNavLockUntilRef.current) return;
     zoomImage(ev.deltaY < 0 ? 1 : -1);
@@ -4469,18 +4599,37 @@ export default function Timeline({
       }
     }
 
-    // "+"/"-" mirror the wheel zoom; Escape collapses the freed layer, same
-    // as crossing the baseline by zooming out or clicking beside the image.
-    if (viewerItem && viewerItem.file_type === "image" && !inTextField) {
+    // "+"/"-" mirror the wheel zoom.
+    if (viewerItem && (viewerItem.file_type === "image" || (docFreed && freed)) && !inTextField) {
       if (ev.key === "+" || ev.key === "=") {
         ev.preventDefault();
         zoomImage(1);
       } else if (ev.key === "-" || ev.key === "_") {
         ev.preventDefault();
         zoomImage(-1);
-      } else if (ev.key === "Escape" && freed) {
+      }
+    }
+
+    // Inside the freed fullscreen layer (picture or video): Escape collapses
+    // it, same as crossing the baseline by zooming out or clicking beside
+    // the image; the arrows step back/forward and Space steps forward
+    // (slideshow). Space never pauses a playing video here — the
+    // preventDefault also keeps a focused player button from taking it.
+    // A focused seek/volume slider doesn't count as typing, so the keys
+    // keep working after the player's controls were used.
+    const onSlider = !!target && target.tagName === "INPUT" && (target as HTMLInputElement).type === "range";
+    if (viewerItem && freed && (!inTextField || onSlider)) {
+      if (ev.key === "Escape") {
         ev.preventDefault();
         collapseFreed();
+      } else if (docFreed && ["ArrowLeft", "ArrowRight", " ", "PageUp", "PageDown"].includes(ev.key)) {
+        // A freed PDF page: the same keys turn its pages instead.
+        ev.preventDefault();
+        const back = ev.key === "ArrowLeft" || ev.key === "PageUp";
+        if (!ev.repeat || ev.key !== " ") freeDocumentPage(docFreed.page + (back ? -1 : 1), docFreed.sizes);
+      } else if (ev.key === "ArrowLeft" || ev.key === "ArrowRight" || ev.key === " ") {
+        ev.preventDefault();
+        if (!ev.repeat || ev.key !== " ") goToAdjacentSlide(ev.key === "ArrowLeft" ? -1 : 1);
       }
     }
 
@@ -4595,7 +4744,11 @@ export default function Timeline({
   const freedHeightPx = freedScale * window.innerHeight;
   const freedFrameStyle = {
     transform: `translate(calc(-50% + ${pan.x}px), calc(-50% + ${pan.y}px))`,
-    ...(freedAspect ? { height: `${freedHeightPx}px`, width: `${freedHeightPx * freedAspect}px` } : {}),
+    // Until the next slideshow picture reports its size, the frame spans the
+    // viewport and the picture is fitted inside it.
+    ...(freedAspect
+      ? { height: `${freedHeightPx}px`, width: `${freedHeightPx * freedAspect}px` }
+      : { height: "100vh", width: "100vw" }),
   };
 
   return (
@@ -4875,18 +5028,7 @@ export default function Timeline({
                 >
                   <div className="timeline-tile__thumb">
                     {item.file_type === "document" ? (
-                      // Documents always show the scroll icon at rest —
-                      // revealing the actual rendered content (PDF first page,
-                      // the generated .doc card) only on hover, so the strip
-                      // reads as a consistent row of "documents" rather than a
-                      // mix of unrelated-looking thumbnails. Types with no
-                      // generated preview at all (docx/odt/rtf/txt) simply
-                      // keep showing the icon — there's nothing to reveal.
-                      thumbs[item.id] && hoveredId === item.id ? (
-                        <ThumbImg src={thumbs[item.id]} alt="" />
-                      ) : (
-                        <img src={scrollIcon} alt="" className="timeline-tile__doc-icon" />
-                      )
+                      renderClusterThumb(item, hoveredId === item.id)
                     ) : thumbs[item.id] ? (
                       <ThumbImg
                         src={thumbs[item.id]}
@@ -5194,6 +5336,19 @@ export default function Timeline({
             onWheel: handleImageWheel,
             onStartDrag: startFreedDrag,
             onNaturalSize: setImgNatural,
+            onExpandVideo: expandVideo,
+            docPage:
+              docFreed && docFreed.itemId === viewerItem.id
+                ? { page: docFreed.page, pageCount: docFreed.sizes.length, url: docFreed.url }
+                : null,
+            onFreeDocumentPage: freeDocumentPage,
+            onStepDocumentPage: (direction) => {
+              if (docFreed) freeDocumentPage(docFreed.page + direction, docFreed.sizes);
+            },
+            videoResumeAt: (id) => (videoResumeRef.current?.id === id ? videoResumeRef.current.time : 0),
+            onVideoLeave: (id, time) => {
+              videoResumeRef.current = { id, time };
+            },
           }}
           edits={viewerEdits}
           dragOut={viewerDragOut}

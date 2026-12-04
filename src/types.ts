@@ -499,6 +499,9 @@ export interface ProjectSettings {
   /// Mouse wheel opens the detail viewer from the stack preview and leaves it
   /// again after a few ticks back. On by default.
   wheelViewer: boolean;
+  /// Document tiles on the timeline show their rendered preview (PDF page,
+  /// text page) instead of the scroll icon. On by default.
+  documentTilePreviews: boolean;
   /// "Beim Einfügen auf Duplikate prüfen" — on by default. See
   /// `settings.quickHashOnIngestHint`.
   quickHashOnIngest: boolean;
@@ -562,6 +565,7 @@ export const SETTING_KEYS = {
   showWeekGrid: "show_week_grid",
   showHourGrid: "show_hour_grid",
   wheelViewer: "wheel_viewer",
+  documentTilePreviews: "document_tile_previews",
   quickHashOnIngest: "quick_hash_on_ingest",
   quickHashUsePrefilter: "quick_hash_use_prefilter",
   earliestDateYear: "earliest_date_year",

@@ -240,6 +240,12 @@
   z-index: 75;
 }
 
+.viewer-freed__video {
+  position: fixed;
+  inset: 0;
+  z-index: 75;
+}
+
 .viewer-freed__frame--dragging {
   cursor: grabbing;
 }
@@ -298,6 +304,92 @@
 
 .viewer-card__text-empty {
   color: var(--cs-text-muted);
+}
+
+/* A PDF read in the viewer itself (PdfPages): its pages stacked in a
+   scrolling column, each sized by its own aspect before it is drawn, so
+   the column's length is right from the start and the scrollbar does not
+   jump while pages arrive. */
+.viewer-pdf {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 1rem;
+  box-sizing: border-box;
+}
+
+.viewer-pdf__page {
+  position: relative;
+  flex-shrink: 0;
+  width: min(100%, 900px);
+  background-color: #fff;
+  box-shadow: 0 2px 10px rgba(var(--cs-shadow-rgb), calc(0.4 * var(--cs-shadow-k)));
+  cursor: zoom-in;
+}
+
+/* Beats `.viewer-card__media img`, which fits a picture into the box: a
+   page fills its own placeholder instead. */
+.viewer-pdf .viewer-pdf__page img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+  user-select: none;
+}
+
+.viewer-pdf__page-number {
+  position: absolute;
+  right: 0.5rem;
+  bottom: 0.5rem;
+  padding: 0.1rem 0.5rem;
+  font-size: 0.72rem;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: 999px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+  pointer-events: none;
+}
+
+.viewer-pdf__page:hover .viewer-pdf__page-number {
+  opacity: 1;
+}
+
+/* A freed PDF page: white paper under the rendition while it loads. */
+.viewer-freed__frame--page {
+  background-color: #fff;
+}
+
+/* Page turning for a freed PDF page, floating at the bottom edge. */
+.viewer-freed__pager {
+  position: fixed;
+  left: 50%;
+  bottom: 1.25rem;
+  transform: translateX(-50%);
+  z-index: 76;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.3rem 0.8rem;
+  font-size: 0.85rem;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.6);
+  border-radius: 999px;
+}
+
+.viewer-freed__pager .icon-btn {
+  color: #fff;
+  font-size: 1.3rem;
+}
+
+.viewer-freed__pager .icon-btn:disabled {
+  opacity: 0.35;
 }
 
 .viewer-card__email {

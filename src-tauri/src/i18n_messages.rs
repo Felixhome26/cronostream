@@ -780,11 +780,6 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
         "No se pudo leer el origen: {e}",
     ),
     (
-        "Konnte RTF nicht lesen: {e}",
-        "Could not read RTF: {e}",
-        "No se pudo leer el RTF: {e}",
-    ),
-    (
         "Konnte Reihenfolge nicht speichern: {e}",
         "Could not save order: {e}",
         "No se pudo guardar el orden: {e}",
@@ -793,6 +788,16 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
         "Konnte Schriftart nicht laden.",
         "Could not load font.",
         "No se pudo cargar la fuente.",
+    ),
+    (
+        "Kein PDF",
+        "Not a PDF",
+        "No es un PDF",
+    ),
+    (
+        "Kein Text für die Vorschau",
+        "No text for the preview",
+        "No hay texto para la vista previa",
     ),
     (
         "Konnte Such-Index nicht speichern: {e}",
