@@ -11,8 +11,8 @@
 
 <p align="center">
   <a href="https://github.com/Felixhome26/cronostream/releases/latest"><b>Download</b></a> ·
-  <a href="https://felixheck.de/cronostream/en/">Website</a> ·
-  <a href="https://felixheck.de/cronostream/en/help/">Tutorials &amp; FAQ</a>
+  <a href="https://cronostream.app/en/">Website</a> ·
+  <a href="https://cronostream.app/en/help/">Tutorials &amp; FAQ</a>
 </p>
 
 <p align="center">
@@ -51,7 +51,7 @@ Decades of memories are scattered across old drives, USB sticks, phone backups a
 | **Windows** (64-bit) | [Installer](https://github.com/Felixhome26/cronostream/releases/latest) | Not code-signed yet. If SmartScreen warns you, click *More info → Run anyway*. |
 | macOS | – | Not available yet. |
 
-Checksums are in `SHA256SUMS.txt` next to each release. The same files are on the [website](https://felixheck.de/cronostream/en/#download).
+Checksums are in `SHA256SUMS.txt` next to each release. The same files are on the [website](https://cronostream.app/en/#download).
 
 ## Privacy
 
