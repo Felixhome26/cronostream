@@ -248,6 +248,9 @@ export interface PendingDropInfo {
   kind: FileKind;
   can_add: boolean;
   exists: boolean;
+  /// An Internet shortcut (`.url`): a web address waiting to become a link
+  /// entry, dated `dropped_at` (see `stage_url_drops`).
+  link: { url: string; title: string; dropped_at: string | null } | null;
 }
 
 /// A dropped file that looks like something already in the project (see

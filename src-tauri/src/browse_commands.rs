@@ -843,27 +843,20 @@ pub fn reveal_in_folder(app: AppHandle, path: String) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 fn reveal_path(p: &Path) -> Result<(), String> {
-    use std::process::{Command, Stdio};
-    fn clean(cmd: &mut Command) -> &mut Command {
-        for var in ["LD_LIBRARY_PATH", "LD_PRELOAD", "GIO_MODULE_DIR", "GSETTINGS_SCHEMA_DIR", "GDK_PIXBUF_MODULE_FILE", "APPDIR", "APPIMAGE"] {
-            cmd.env_remove(var);
-        }
-        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-    }
     // Fully percent-encoded, so nothing in the name — an apostrophe in
     // "Mama's Foto.jpg" in particular — can end the quoted GVariant string.
     let uri = file_uri(p);
-    let shown = clean(Command::new("gdbus").args([
+    let shown = host_command("gdbus").args([
         "call", "--session", "--dest", "org.freedesktop.FileManager1",
         "--object-path", "/org/freedesktop/FileManager1",
         "--method", "org.freedesktop.FileManager1.ShowItems",
-    ]).arg(format!("['{uri}']")).arg(""))
+    ]).arg(format!("['{uri}']")).arg("")
     .status();
     if matches!(shown, Ok(s) if s.success()) {
         return Ok(());
     }
     let dir = p.parent().unwrap_or(p);
-    clean(&mut Command::new("xdg-open").arg(dir)).spawn().map(|_| ()).map_err(|e| e.to_string())
+    host_command("xdg-open").arg(dir).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// `file://` URI of an absolute path with every byte percent-encoded except
@@ -933,6 +926,82 @@ pub fn open_path_checked(window: tauri::WebviewWindow, path: String) -> Result<b
     }
     tauri_plugin_opener::open_path(&p, None::<&str>).map_err(|e| e.to_string())?;
     Ok(true)
+}
+
+/// Opens a web address (or mailto:/tel:) in the default program. Own command
+/// instead of the opener plugin's `openUrl`: in the AppImage the plugin's
+/// `xdg-open` inherits the AppImage's library paths, as with
+/// `reveal_in_folder`. Only these schemes — the address can come from a
+/// foreign mail.
+#[tauri::command(async)]
+pub fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
+    let result = open_in_browser(&url);
+    if let Err(e) = &result {
+        crate::debug_log::append(&app, &format!("open_external_url: {e}"));
+    }
+    result
+}
+
+fn is_external_address(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    ["http://", "https://", "mailto:", "tel:"].iter().any(|p| lower.starts_with(p))
+}
+
+/// The work of `open_external_url`, also for links clicked in a mail (the
+/// windows' new-window handler in lib.rs).
+pub fn open_in_browser(url: &str) -> Result<(), String> {
+    if !is_external_address(url) {
+        return Err("unsupported scheme".to_string());
+    }
+    let url = url.trim();
+    #[cfg(target_os = "linux")]
+    {
+        let mut child = host_command("xdg-open").arg(url).spawn().map_err(|e| e.to_string())?;
+        // Reaped in the background, so no zombie is left per opened link.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
+    }
+}
+
+/// A program of the host system, started from the app without what the
+/// AppImage put into the environment for itself: its libraries, GTK and
+/// GStreamer settings and search paths would otherwise end up in the file
+/// manager or browser started (`AppRun` and the hooks in `apprun-hooks/`).
+/// Outside an AppImage only the library variables are dropped, which a
+/// normal start doesn't set anyway.
+#[cfg(target_os = "linux")]
+pub(crate) fn host_command(program: &str) -> std::process::Command {
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new(program);
+    for var in ["LD_LIBRARY_PATH", "LD_PRELOAD", "GIO_MODULE_DIR", "GSETTINGS_SCHEMA_DIR", "GDK_PIXBUF_MODULE_FILE"] {
+        cmd.env_remove(var);
+    }
+    if let Some(appdir) = std::env::var_os("APPDIR").filter(|d| !d.is_empty()) {
+        for var in [
+            "APPDIR", "APPIMAGE", "ARGV0", "OWD", "GI_TYPELIB_PATH", "GTK_DATA_PREFIX", "GTK_THEME", "GTK_EXE_PREFIX",
+            "GTK_PATH", "GTK_IM_MODULE_FILE", "GST_REGISTRY_REUSE_PLUGIN_SCANNER", "GST_PLUGIN_SYSTEM_PATH_1_0",
+            "GST_PLUGIN_PATH_1_0", "GST_PLUGIN_SCANNER_1_0", "GST_PTP_HELPER_1_0",
+        ] {
+            cmd.env_remove(var);
+        }
+        let appdir = Path::new(&appdir);
+        for var in ["PATH", "XDG_DATA_DIRS"] {
+            if let Some(value) = std::env::var_os(var) {
+                let kept: Vec<_> = std::env::split_paths(&value).filter(|p| !p.starts_with(appdir)).collect();
+                if let Ok(joined) = std::env::join_paths(kept) {
+                    cmd.env(var, joined);
+                }
+            }
+        }
+    }
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd
 }
 
 fn looks_executable(p: &Path) -> bool {

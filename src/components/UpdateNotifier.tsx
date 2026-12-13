@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openExternal } from "../utils/urlEntry";
 import { t } from "../i18n";
 import { useToast } from "../ToastContext";
-import { DOWNLOAD_URL, markAnnounced, runAutoUpdateCheck, wasAnnounced } from "../utils/updateCheck";
+import { markAnnounced, runAutoUpdateCheck, wasAnnounced } from "../utils/updateCheck";
+import { websiteUrl, type WebsitePage } from "../utils/websiteLinks";
 import { useWelcomeOpen } from "../utils/welcome";
 
 /// How long after the start the background check begins: the start itself
@@ -11,8 +12,8 @@ const START_DELAY_MS = 15_000;
 const HINT_DURATION_MS = 15_000;
 
 /// Renders nothing; asks once a day (at most) whether a newer version exists
-/// and, if so, shows a toast with a button to the download page, once per
-/// version. A failed check (offline, server down) is silent by design.
+/// and, if so, shows a toast with buttons to the "what's new" page and the
+/// download section, once per version. A failed check (offline, server down) is silent by design.
 export default function UpdateNotifier() {
   const showToast = useToast();
   const welcomeOpen = useWelcomeOpen();
@@ -36,14 +37,13 @@ export default function UpdateNotifier() {
     if (!found || welcomeOpen) return;
     markAnnounced(found);
     setFound(null);
+    const open = (page: WebsitePage) => {
+      void openExternal(websiteUrl(page)).then((ok) => ok || showToast(t("update.openError")));
+    };
     showToast(t("update.available").replace("{version}", found), {
       durationMs: HINT_DURATION_MS,
-      action: {
-        label: t("update.download"),
-        onClick: () => {
-          openUrl(DOWNLOAD_URL).catch(() => showToast(t("update.openError")));
-        },
-      },
+      secondaryAction: { label: t("update.whatsNew"), onClick: () => open("whatsNew") },
+      action: { label: t("update.download"), onClick: () => open("download") },
     });
   }, [found, welcomeOpen, showToast]);
 

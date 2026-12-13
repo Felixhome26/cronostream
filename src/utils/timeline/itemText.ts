@@ -64,7 +64,7 @@ export function buildEmailSrcDoc(html: string): string {
   const fg = light ? "#2a241e" : "#f7f7f2";
   const border = light ? "rgba(60, 45, 30, 0.55)" : "rgba(255, 255, 255, 0.34)";
   const link = light ? "#1d5fa8" : "#8ab4f8";
-  return `<!doctype html><html><head><meta charset="utf-8"><style>
+  return `<!doctype html><html><head><meta charset="utf-8"><base target="_blank"><style>
 html, body { margin: 0; background: ${bg} !important; color: ${fg} !important; }
 body { padding: 1.25rem 1.5rem; font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 16px; line-height: 1.55; }
 * { background-color: transparent !important; color: ${fg} !important; border-color: ${border} !important; }

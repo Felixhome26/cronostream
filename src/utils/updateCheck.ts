@@ -7,9 +7,9 @@ import { invoke } from "@tauri-apps/api/core";
 /// Kept off `busy.tsx`'s invoke on purpose: a background check must never
 /// light up the app-wide spinner.
 
-/// Where the hint leads. Fixed in the app: the server's answer only ever
-/// supplies a version number, never an address to open.
-export const DOWNLOAD_URL = "https://felixheck.de/cronostream/#download";
+/// Where the hint leads: the download section and the "what's new" page,
+/// both in the app's language (see websiteLinks.ts). Fixed in the app: the
+/// server's answer only ever supplies a version number, never an address.
 
 const AUTO_KEY = "cronostream.updates.auto";
 const LAST_CHECK_KEY = "cronostream.updates.lastCheck";

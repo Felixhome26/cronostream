@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, MouseEvent as ReactMouseEvent, WheelEvent as ReactWheelEvent } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { listen } from "@tauri-apps/api/event";
+import { useToast } from "../../ToastContext";
 import type { ItemInfo, ViewerNavType } from "../../types";
 import { t, timestampSourceLabel } from "../../i18n";
 import { isUnshownPhoto } from "../../utils/mediaServer";
@@ -198,6 +199,15 @@ export default function TimelineViewer({
   noteClusterIds,
   onOpenNoteCluster,
 }: Props) {
+  const showToast = useToast();
+  // Links in a mail open in the browser through the backend (see the mail
+  // frame below), which reports here when that failed.
+  useEffect(() => {
+    const unlisten = listen("external-open-failed", () => showToast(t("url.openError")));
+    return () => {
+      void unlisten.then((un) => un());
+    };
+  }, [showToast]);
   const { dataUrl, text, emailHtml, emailRecipients, emailAttachments, thumbUrl } = media;
   // The PDF PDFium couldn't open: shown as its thumbnail with "In
   // Standard-App öffnen" instead. Remembered per entry, so stepping on to
@@ -534,19 +544,24 @@ export default function TimelineViewer({
                     <div className="viewer-card__email-body">
                       {emailHtml != null ? (
                         <iframe
-                          // allow-same-origin only so the parent can hook link
-                          // clicks; scripts stay blocked (no allow-scripts).
-                          sandbox="allow-same-origin"
+                          // No scripts. allow-same-origin so the links can be
+                          // pointed at a new window below; allow-popups so a
+                          // click asks for one, which the app turns into the
+                          // browser (`open_new_window_in_browser` in lib.rs)
+                          // and never opens. A click handler on the frame's
+                          // document is no way: WebKitGTK runs no listeners
+                          // in a frame without scripts, and the frame itself
+                          // may not load the page (the app's CSP).
+                          sandbox="allow-same-origin allow-popups"
                           onLoad={(e) => {
                             const doc = e.currentTarget.contentDocument;
                             if (!doc) return;
-                            doc.addEventListener("click", (ev) => {
-                              const a = (ev.target as Element | null)?.closest?.("a");
-                              const href = a?.getAttribute("href");
-                              if (!href || href.startsWith("#")) return;
-                              ev.preventDefault();
-                              if (/^(https?:|mailto:|tel:)/i.test(href)) openUrl(href).catch(() => {});
-                            });
+                            // `<base target="_blank">` covers most links; these
+                            // name a target of their own ("_self", "_top").
+                            for (const a of Array.from(doc.querySelectorAll("a[href], area[href]"))) {
+                              a.setAttribute("target", "_blank");
+                              a.setAttribute("rel", "noopener noreferrer");
+                            }
                           }}
                           srcDoc={buildEmailSrcDoc(emailHtml)}
                           className="viewer-card__email-frame"

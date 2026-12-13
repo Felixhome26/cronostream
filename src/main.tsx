@@ -64,3 +64,8 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <ErrorBoundary releaseProjectOnReload={!isDropZone}>{isDropZone ? <DropZoneRoot /> : <App />}</ErrorBoundary>
   </React.StrictMode>,
 );
+
+// A web address (or file) dropped where nothing takes it must not make the
+// webview navigate away; the native handlers in `utils/fileDrop.ts` do the
+// real work.
+window.addEventListener("drop", (ev) => ev.preventDefault());

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openExternal } from "../../utils/urlEntry";
 import { t } from "../../i18n";
 import { useTheme } from "../../theme";
+import { websiteUrl } from "../../utils/websiteLinks";
 import {
-  DOWNLOAD_URL,
   isAutoUpdateCheckOn,
   runManualUpdateCheck,
   setAutoUpdateCheck,
@@ -64,7 +64,7 @@ export default function AboutPanel() {
                 href={SOURCE_URL}
                 onClick={(ev) => {
                   ev.preventDefault();
-                  openUrl(SOURCE_URL).catch(() => {});
+                  void openExternal(SOURCE_URL);
                 }}
               >
                 {SOURCE_URL.replace(/^https:\/\//, "")}
@@ -122,9 +122,14 @@ function UpdateGroup() {
         }
         control={
           result?.status === "newer" ? (
-            <button className="btn" onClick={() => openUrl(DOWNLOAD_URL).catch(() => {})}>
-              {t("update.download")}
-            </button>
+            <div className="about-update-actions">
+              <button className="btn" onClick={() => void openExternal(websiteUrl("whatsNew"))}>
+                {t("update.whatsNew")}
+              </button>
+              <button className="btn" onClick={() => void openExternal(websiteUrl("download"))}>
+                {t("update.download")}
+              </button>
+            </div>
           ) : (
             <button className="btn" disabled={checking} onClick={() => void checkNow()}>
               {checking ? t("update.checking") : t("update.checkNow")}

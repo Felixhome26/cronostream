@@ -18,10 +18,17 @@
 //! `native-file-drop` (`src/utils/fileDrop.ts`); Tauri's own drag-and-drop
 //! events no longer fire on Windows once this is installed.
 //!
+//! Web addresses dragged from a browser (address bar or link) are taken too,
+//! with the page title the browser hands along (`text/x-moz-url`, else the
+//! name of the Internet shortcut it offers as a virtual file), and go to the
+//! frontend as `urls` (see `dropped_urls.rs`). Such a shortcut is not
+//! filed as a file.
+//!
 //! The effect reported back is always "copy", never "move": a mail program
-//! may delete the original after a move.
+//! may delete the original after a move. A link that can only be linked
+//! gets "link".
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{c_void, OsString};
 use std::fs;
 use std::io::Write;
@@ -43,7 +50,7 @@ use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::{
     IDropTarget, IDropTarget_Impl, RegisterDragDrop, ReleaseStgMedium, RevokeDragDrop, CF_HDROP, DROPEFFECT,
-    DROPEFFECT_COPY, DROPEFFECT_NONE,
+    DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_NONE,
 };
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::{
@@ -53,11 +60,13 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::EnumChildWindows;
 
 use crate::dropped_files;
+use crate::dropped_urls::{self, DroppedUrl};
 
 const EVENT: &str = "native-file-drop";
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
 /// Name for a virtual file that comes without one.
 const FALLBACK_NAME: &str = "dropped-file";
+const CF_UNICODETEXT: u16 = 13;
 
 #[derive(Serialize, Clone)]
 struct Payload {
@@ -68,6 +77,8 @@ struct Payload {
     paths: Vec<String>,
     /// Names of dropped virtual files that could not be written.
     failed: Vec<String>,
+    /// Web addresses dropped (with the title the browser gave).
+    urls: Vec<DroppedUrl>,
 }
 
 /// Puts the drop target on the webview's child windows. Called after every
@@ -97,6 +108,7 @@ unsafe fn register(parent: isize, app: AppHandle, label: String) {
             app: app.clone(),
             label: label.clone(),
             kind: Cell::new(Kind::None),
+            urls: RefCell::new(Vec::new()),
         }
         .into();
         // Same test as wry's: a window that can't take a drop target says so
@@ -115,6 +127,8 @@ enum Kind {
     Paths,
     /// Virtual files (Outlook and the like).
     Virtual,
+    /// Web addresses from a browser.
+    Url,
 }
 
 #[implement(IDropTarget)]
@@ -122,10 +136,12 @@ struct DropTarget {
     app: AppHandle,
     label: String,
     kind: Cell<Kind>,
+    /// The addresses of a `Kind::Url` drag, read when it entered.
+    urls: RefCell<Vec<DroppedUrl>>,
 }
 
 impl DropTarget {
-    fn emit(&self, kind: &'static str, paths: Vec<String>, failed: Vec<String>) {
+    fn emit(&self, kind: &'static str, paths: Vec<String>, failed: Vec<String>, urls: Vec<DroppedUrl>) {
         let _ = self.app.emit(
             EVENT,
             Payload {
@@ -133,6 +149,7 @@ impl DropTarget {
                 kind,
                 paths,
                 failed,
+                urls,
             },
         );
     }
@@ -157,25 +174,101 @@ fn has_format(data: &IDataObject, cf: u16) -> bool {
     hr == S_OK
 }
 
-fn classify(data: &IDataObject) -> Kind {
+/// What a drag carries, and its web addresses if that is what it is.
+/// Real files win; virtual files too, unless they are nothing but the
+/// Internet shortcuts a browser adds to a link (a picture dragged from a
+/// page comes as a virtual file plus its address, and is filed as picture).
+fn classify(data: &IDataObject) -> (Kind, Vec<DroppedUrl>) {
     if has_format(data, CF_HDROP.0) {
-        Kind::Paths
-    } else if has_format(data, clipboard_format(CFSTR_FILEDESCRIPTORW))
-        || has_format(data, clipboard_format(CFSTR_FILEDESCRIPTORA))
-    {
-        Kind::Virtual
+        return (Kind::Paths, Vec::new());
+    }
+    let urls = unsafe { web_addresses(data) };
+    let virtual_files = has_format(data, clipboard_format(CFSTR_FILEDESCRIPTORW))
+        || has_format(data, clipboard_format(CFSTR_FILEDESCRIPTORA));
+    if virtual_files {
+        let only_shortcuts = !urls.is_empty()
+            && unsafe { descriptors(data) }
+                .iter()
+                .all(|d| d.is_dir || dropped_urls::title_from_shortcut_name(&d.name).is_some());
+        if !only_shortcuts {
+            return (Kind::Virtual, Vec::new());
+        }
+    }
+    if urls.is_empty() {
+        (Kind::None, Vec::new())
     } else {
-        Kind::None
+        (Kind::Url, urls)
     }
 }
 
-/// "Copy" if the source allows it, else nothing — never "move".
+/// "Copy" if the source allows it, else nothing — never "move". A web
+/// address may also be taken as "link".
 fn effect(kind: Kind, allowed: DROPEFFECT) -> DROPEFFECT {
-    if kind != Kind::None && allowed.0 & DROPEFFECT_COPY.0 != 0 {
+    if kind == Kind::None {
+        DROPEFFECT_NONE
+    } else if allowed.0 & DROPEFFECT_COPY.0 != 0 {
         DROPEFFECT_COPY
+    } else if kind == Kind::Url && allowed.0 & DROPEFFECT_LINK.0 != 0 {
+        DROPEFFECT_LINK
     } else {
         DROPEFFECT_NONE
     }
+}
+
+/// The bytes of a format handed over as a memory block.
+unsafe fn hglobal_bytes(data: &IDataObject, cf: u16) -> Option<Vec<u8>> {
+    let mut medium = unsafe { data.GetData(&format(cf, -1, TYMED_HGLOBAL.0 as u32)) }.ok()?;
+    let mut bytes = None;
+    unsafe {
+        let hglobal = medium.u.hGlobal;
+        let ptr = GlobalLock(hglobal) as *const u8;
+        if !ptr.is_null() {
+            bytes = Some(std::slice::from_raw_parts(ptr, GlobalSize(hglobal)).to_vec());
+            let _ = GlobalUnlock(hglobal);
+        }
+        ReleaseStgMedium(&mut medium);
+    }
+    bytes
+}
+
+fn utf16_text(bytes: &[u8]) -> String {
+    let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    wide_until_nul(&units)
+}
+
+/// The web addresses a drag carries, with titles where the browser gives
+/// them: Chrome, Edge and Firefox all offer `text/x-moz-url` ("address\n
+/// title", UTF-16) and `UniformResourceLocatorW`; plain text counts when it
+/// is nothing but addresses.
+unsafe fn web_addresses(data: &IDataObject) -> Vec<DroppedUrl> {
+    let mut urls = Vec::new();
+    if let Some(bytes) = unsafe { hglobal_bytes(data, clipboard_format(windows::core::w!("text/x-moz-url"))) } {
+        dropped_urls::parse_url_title_pairs(&utf16_text(&bytes), &mut urls);
+    }
+    if let Some(bytes) = unsafe { hglobal_bytes(data, clipboard_format(windows::core::w!("UniformResourceLocatorW"))) } {
+        dropped_urls::merge(&mut urls, &utf16_text(&bytes), None);
+    }
+    if urls.is_empty() {
+        if let Some(bytes) = unsafe { hglobal_bytes(data, clipboard_format(windows::core::w!("UniformResourceLocator"))) } {
+            let signed: Vec<i8> = bytes.iter().map(|&b| b as i8).collect();
+            dropped_urls::merge(&mut urls, &ansi_until_nul(&signed), None);
+        }
+    }
+    if urls.is_empty() {
+        if let Some(bytes) = unsafe { hglobal_bytes(data, CF_UNICODETEXT) } {
+            dropped_urls::parse_plain_text(&utf16_text(&bytes), &mut urls);
+        }
+    }
+    // A single link without a title: the shortcut's file name is the title.
+    if let [only] = urls.as_mut_slice() {
+        if only.title.is_none() {
+            let names = unsafe { descriptors(data) };
+            if let Some(title) = names.iter().find_map(|d| dropped_urls::title_from_shortcut_name(&d.name)) {
+                only.title = dropped_urls::clean_title(title, &only.url);
+            }
+        }
+    }
+    urls
 }
 
 unsafe fn dropped_paths(data: &IDataObject) -> Vec<String> {
@@ -397,11 +490,12 @@ impl IDropTarget_Impl for DropTarget_Impl {
         _pt: &POINTL,
         pdweffect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
-        let kind = pdataobj.ok().map(classify).unwrap_or(Kind::None);
+        let (kind, urls) = pdataobj.ok().map(classify).unwrap_or((Kind::None, Vec::new()));
         self.kind.set(kind);
+        *self.urls.borrow_mut() = urls;
         unsafe { *pdweffect = effect(kind, *pdweffect) };
         if kind != Kind::None {
-            self.emit("enter", Vec::new(), Vec::new());
+            self.emit("enter", Vec::new(), Vec::new(), Vec::new());
         }
         Ok(())
     }
@@ -410,14 +504,15 @@ impl IDropTarget_Impl for DropTarget_Impl {
         let kind = self.kind.get();
         unsafe { *pdweffect = effect(kind, *pdweffect) };
         if kind != Kind::None {
-            self.emit("over", Vec::new(), Vec::new());
+            self.emit("over", Vec::new(), Vec::new(), Vec::new());
         }
         Ok(())
     }
 
     fn DragLeave(&self) -> windows::core::Result<()> {
+        self.urls.borrow_mut().clear();
         if self.kind.replace(Kind::None) != Kind::None {
-            self.emit("leave", Vec::new(), Vec::new());
+            self.emit("leave", Vec::new(), Vec::new(), Vec::new());
         }
         Ok(())
     }
@@ -430,17 +525,32 @@ impl IDropTarget_Impl for DropTarget_Impl {
         pdweffect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
         let kind = self.kind.replace(Kind::None);
+        let entered_urls = std::mem::take(&mut *self.urls.borrow_mut());
         unsafe { *pdweffect = effect(kind, *pdweffect) };
         let Ok(data) = pdataobj.ok() else { return Ok(()) };
+        if kind == Kind::Url {
+            // Read again: some senders render the data only now.
+            let mut urls = unsafe { web_addresses(data) };
+            if urls.is_empty() {
+                urls = entered_urls;
+            }
+            if urls.is_empty() {
+                unsafe { *pdweffect = DROPEFFECT_NONE };
+                self.emit("leave", Vec::new(), Vec::new(), Vec::new());
+            } else {
+                self.emit("drop", Vec::new(), Vec::new(), urls);
+            }
+            return Ok(());
+        }
         let (paths, failed) = match kind {
-            Kind::None => return Ok(()),
+            Kind::None | Kind::Url => return Ok(()),
             Kind::Paths => (unsafe { dropped_paths(data) }, Vec::new()),
             Kind::Virtual => unsafe { save_virtual(data, &self.app) },
         };
         if paths.is_empty() {
             unsafe { *pdweffect = DROPEFFECT_NONE };
         }
-        self.emit("drop", paths, failed);
+        self.emit("drop", paths, failed, Vec::new());
         Ok(())
     }
 }

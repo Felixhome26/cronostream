@@ -10,6 +10,8 @@ mod capture;
 mod cluster_tree;
 #[cfg(target_os = "linux")]
 mod linux_drag;
+#[cfg(target_os = "linux")]
+mod linux_url_drop;
 mod commands;
 mod copy_task;
 mod debug_log;
@@ -18,6 +20,7 @@ mod diary;
 mod disk_search;
 mod disk_search_index;
 mod dropped_files;
+mod dropped_urls;
 mod doc_card;
 mod doc_text;
 mod rtf;
@@ -292,6 +295,8 @@ fn build_dropzone_window(
         tauri::WebviewUrl::App("index.html".into()),
     )
     .title(i18n::tr(DROPZONE_TITLE))
+    .on_navigation(allow_navigation)
+    .on_new_window(open_new_window_in_browser(app.clone()))
     .inner_size(width, height)
     // Fixed size via min = max instead of `.resizable(false)`: GTK pins a
     // non-resizable window to its default size, so it could never shrink to
@@ -315,7 +320,10 @@ fn build_dropzone_window(
     if start_mini {
         builder = builder.initialization_script("window.__CS_DROPZONE_START_MINI__ = true;");
     }
-    builder.build()
+    let window = builder.build()?;
+    #[cfg(target_os = "linux")]
+    linux_url_drop::install(&window);
+    Ok(window)
 }
 
 fn dropzone_position_file(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
@@ -455,12 +463,53 @@ fn show_main_window(app: &tauri::AppHandle) -> tauri::Result<()> {
         return Ok(());
     }
     let mut builder = tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
-        .background_color(ui_theme::window_background());
+        .background_color(ui_theme::window_background())
+        .on_navigation(allow_navigation)
+        .on_new_window(open_new_window_in_browser(app.clone()));
     if let Some(icon) = ui_theme::window_icon() {
         builder = builder.icon(icon)?;
     }
-    builder.build()?;
+    let _window = builder.build()?;
+    #[cfg(target_os = "linux")]
+    linux_url_drop::install(&_window);
     Ok(())
+}
+
+/// A page that asks for a new window gets none; a web address goes to the
+/// browser instead. That is how a link in a mail opens: the mail's frame
+/// (`TimelineViewer.tsx`) runs no scripts, so a click handler there never
+/// fires in WebKitGTK, and every link in it targets a new window.
+fn open_new_window_in_browser(
+    app: tauri::AppHandle,
+) -> impl Fn(tauri::Url, tauri::webview::NewWindowFeatures) -> tauri::webview::NewWindowResponse<tauri::Wry> + Send + 'static
+{
+    move |url, _| {
+        let address = url.to_string();
+        // Web pages other than the app's own, mail and phone links.
+        let web = matches!(url.scheme(), "http" | "https") && !allow_navigation(&url);
+        if web || matches!(url.scheme(), "mailto" | "tel") {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = browse_commands::open_in_browser(&address) {
+                    debug_log::append(&app, &format!("open link: {e}"));
+                    let _ = app.emit("external-open-failed", ());
+                }
+            });
+        }
+        tauri::webview::NewWindowResponse::Deny
+    }
+}
+
+/// Keeps the app's windows on the app's own pages. A web address dropped
+/// from a browser that nobody took (the drop box, a missed drop target) is
+/// otherwise navigated to by the webview itself, which leaves the window
+/// showing a blocked or foreign page instead of the app.
+fn allow_navigation(url: &tauri::Url) -> bool {
+    match url.scheme() {
+        "http" | "https" => matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "tauri.localhost" | "[::1]" | "::1")),
+        "ws" | "wss" => false,
+        _ => true,
+    }
 }
 
 /// Puts the drop box away. With no main window left, it was the last thing
@@ -742,6 +791,9 @@ pub fn run() {
             browse_commands::get_stream_dates,
             browse_commands::get_reveal_targets,
             browse_commands::reveal_in_folder,
+            browse_commands::open_external_url,
+            dropped_urls::take_dropped_urls,
+            dropped_urls::stage_url_drops,
             browse_commands::open_path_checked,
             browse_commands::rotate_path,
             browse_commands::check_pending_duplicates,

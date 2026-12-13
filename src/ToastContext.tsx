@@ -8,6 +8,9 @@ interface ToastAction {
 
 interface ToastOptions {
   action?: ToastAction;
+  /// Shown before `action`, only together with it (e.g. "What's new?" next
+  /// to "Download").
+  secondaryAction?: ToastAction;
   durationMs?: number;
 }
 
@@ -15,6 +18,7 @@ interface ToastEntry {
   id: number;
   message: string;
   action?: ToastAction;
+  secondaryAction?: ToastAction;
 }
 
 /// Returns a function that takes the toast down early — for a hint that
@@ -43,7 +47,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     if (shown) return () => setToasts((prev) => prev.filter((toast) => toast.id !== shown.id));
     const id = nextId.current++;
     setToasts((prev) => {
-      const next = [...prev, { id, message, action: options?.action }];
+      const next = [...prev, { id, message, action: options?.action, secondaryAction: options?.secondaryAction }];
       // Oldest drops immediately rather than queueing — a backlog of
       // stale toasts waiting their turn would outlive the events they
       // describe.
@@ -67,6 +71,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <span>{toast.message}</span>
             {toast.action && (
               <>
+                {toast.secondaryAction && (
+                  <button className="toast__action toast__action--secondary" onClick={toast.secondaryAction.onClick}>
+                    {toast.secondaryAction.label}
+                  </button>
+                )}
                 <button className="toast__action" onClick={toast.action.onClick}>
                   {toast.action.label}
                 </button>

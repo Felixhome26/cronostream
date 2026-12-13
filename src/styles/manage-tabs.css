@@ -1692,6 +1692,12 @@
   height: 2.5rem;
   border-radius: 8px;
 }
+.about-update-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
 .licenses-dialog {
   width: min(56rem, 100%);
   max-height: min(48rem, 100%);

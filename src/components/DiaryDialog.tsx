@@ -8,6 +8,7 @@ import { readClipboardImage, type ClipboardImage } from "../utils/clipboardImage
 import { formatDateTime, fromDatetimeLocalValue, toDatetimeLocalValue } from "../utils/datetime";
 import { suppressGlobalFileDrops } from "../utils/dropSuppression";
 import { dropProblem, onFileDrop } from "../utils/fileDrop";
+import { composeUrlEntry, earlierEntryDate, openExternal, parseUrlEntry, titleFromUrl } from "../utils/urlEntry";
 import { isUnshownPhoto, mediaUrl } from "../utils/mediaServer";
 import SegmentedDateTimeInput from "./SegmentedDateTimeInput";
 
@@ -48,6 +49,11 @@ interface Props {
   initialTimestamp?: string;
   /// New entries only: an image already taken from the clipboard.
   initialImage?: ClipboardImage | null;
+  /// New entries only: a web address dragged in. Opens the link form
+  /// (title, address, note); closing it files the entry as it stands.
+  initialUrl?: string;
+  /// The page title the browser handed along with `initialUrl`, if any.
+  initialTitle?: string | null;
   /// Existing entries open read-only unless this is set (the tile's pencil).
   startInEdit?: boolean;
   onSaved: () => void;
@@ -66,13 +72,31 @@ function errorText(e: unknown): string {
   return typeof e === "string" ? e : e instanceof Error ? e.message : t("diary.saveError");
 }
 
-export default function DiaryDialog({ entry, initialTimestamp, initialImage, startInEdit, onSaved, onClose, onShowFiles, onToast }: Props) {
+export default function DiaryDialog({ entry, initialTimestamp, initialImage, initialUrl, initialTitle, startInEdit, onSaved, onClose, onShowFiles, onToast }: Props) {
   const isNew = entry === null;
   const originalText = entry?.diary_text ?? "";
   const originalDate = toDatetimeLocalValue(entry?.resolved_timestamp ?? initialTimestamp ?? new Date().toISOString());
 
+  // A link entry (see utils/urlEntry.ts) is edited as title / address /
+  // note instead of one text box; the stored text keeps its shape.
+  const [link, setLink] = useState(() => {
+    if (initialUrl) return { title: initialTitle?.trim() || titleFromUrl(initialUrl), url: initialUrl, note: "" };
+    const parsed = entry ? parseUrlEntry(entry.diary_text) : null;
+    return parsed ? { title: parsed.title, url: parsed.url, note: parsed.note } : null;
+  });
+  const quickUrl = isNew && !!initialUrl;
+  const [earlierDate, setEarlierDate] = useState<string | null>(null);
+  useEffect(() => {
+    if (!initialUrl) return;
+    let cancelled = false;
+    void earlierEntryDate(initialUrl).then((d) => !cancelled && setEarlierDate(d));
+    return () => {
+      cancelled = true;
+    };
+  }, [initialUrl]);
   const [editing, setEditing] = useState(isNew || !!startInEdit);
-  const [text, setText] = useState(originalText);
+  const [textState, setText] = useState(originalText);
+  const text = link ? composeUrlEntry(link.title, link.url, link.note) : textState;
   const [dateDraft, setDateDraft] = useState(originalDate);
   const [existing, setExisting] = useState<DiaryAttachment[]>([]);
   const [existingUrls, setExistingUrls] = useState<Record<string, string>>({});
@@ -119,9 +143,12 @@ export default function DiaryDialog({ entry, initialTimestamp, initialImage, sta
   }, [editing]);
 
   const requestClose = useCallback(() => {
-    if (editing && dirty) setConfirmDiscard(true);
+    // A dragged-in address is filed as it stands; "Verwerfen" drops it.
+    if (quickUrl) void save();
+    else if (editing && dirty) setConfirmDiscard(true);
     else onClose();
-  }, [editing, dirty, onClose]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing, dirty, onClose, quickUrl, text, dateDraft, saving]);
 
   useEffect(() => {
     function onKey(ev: KeyboardEvent) {
@@ -153,6 +180,8 @@ export default function DiaryDialog({ entry, initialTimestamp, initialImage, sta
   // Through a ref, so a new toast callback doesn't re-subscribe the drop.
   const toastRef = useRef(onToast);
   toastRef.current = onToast;
+  const isLinkRef = useRef(link !== null);
+  isLinkRef.current = link !== null;
   useEffect(() => {
     if (!editing) return;
     const release = suppressGlobalFileDrops();
@@ -163,6 +192,14 @@ export default function DiaryDialog({ entry, initialTimestamp, initialImage, sta
         const problem = dropProblem(event);
         if (problem) toastRef.current(problem);
         if (event.paths.length > 0) addPaths(event.paths);
+        // A web address dropped here replaces the link's address, or goes
+        // into the text of an ordinary entry.
+        const [first] = event.urls;
+        if (first && isLinkRef.current) {
+          setLink((l) => l && { ...l, url: first.url, title: first.title ?? titleFromUrl(first.url) });
+        } else if (first) {
+          setText((prev) => [prev.trimEnd(), ...event.urls.map((u) => u.url)].filter(Boolean).join("\n"));
+        }
       } else setDragOver(false);
     });
     return () => {
@@ -283,7 +320,7 @@ export default function DiaryDialog({ entry, initialTimestamp, initialImage, sta
       >
         <div className="diary-modal__header">
           <div className="diary-modal__title">
-            📔 {isNew ? t("diary.titleNew") : t("diary.title")}
+            📔 {quickUrl ? t("url.dialogTitle") : isNew ? t("diary.titleNew") : t("diary.title")}
           </div>
           <div className="diary-modal__header-actions">
             {!editing && (
@@ -307,16 +344,73 @@ export default function DiaryDialog({ entry, initialTimestamp, initialImage, sta
             )}
           </div>
 
-          {editing ? (
+          {link ? (
+            editing ? (
+              <>
+                <label className="diary-modal__field">
+                  <span className="diary-modal__label">{t("url.titleLabel")}</span>
+                  <input
+                    className="text-input"
+                    value={link.title}
+                    onChange={(ev) => setLink({ ...link, title: ev.target.value })}
+                  />
+                </label>
+                <label className="diary-modal__field">
+                  <span className="diary-modal__label">{t("url.addressLabel")}</span>
+                  <input
+                    className="text-input"
+                    value={link.url}
+                    readOnly={quickUrl}
+                    onChange={(ev) => setLink({ ...link, url: ev.target.value.trim() })}
+                  />
+                </label>
+                {earlierDate && (
+                  <div className="diary-modal__error">
+                    {t("url.duplicateNotice").replace("{date}", formatDateTime(earlierDate) ?? "")}
+                  </div>
+                )}
+                <span className="diary-modal__label">{t("url.noteLabel")}</span>
+                <textarea
+                  ref={textRef}
+                  className="text-input diary-modal__text"
+                  value={link.note}
+                  placeholder={t("url.notePlaceholder")}
+                  onChange={(ev) => setLink({ ...link, note: ev.target.value })}
+                  onKeyDown={(ev) => {
+                    if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) {
+                      ev.preventDefault();
+                      void save();
+                    }
+                  }}
+                />
+                {quickUrl && <div className="diary-modal__hint">{t("url.quickHint")}</div>}
+              </>
+            ) : (
+              <div className="diary-modal__text-view">
+                <strong>{link.title}</strong>
+                <div>{link.url}</div>
+                {link.note && <p>{link.note}</p>}
+              </div>
+            )
+          ) : editing ? (
             <textarea
               ref={textRef}
               className="text-input diary-modal__text"
-              value={text}
+              value={textState}
               placeholder={t("diary.textPlaceholder")}
               onChange={(ev) => setText(ev.target.value)}
             />
           ) : (
             <div className="diary-modal__text-view">{originalText || <em>{t("diary.noText")}</em>}</div>
+          )}
+          {!editing && link && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void openExternal(link.url).then((ok) => !ok && onToast(t("url.openError")))}
+            >
+              🔗 {t("url.open")}
+            </button>
           )}
 
           <div className="diary-modal__label">{t("diary.attachments")}</div>
@@ -400,8 +494,8 @@ export default function DiaryDialog({ entry, initialTimestamp, initialImage, sta
             </>
           ) : editing ? (
             <>
-              <button className="btn" onClick={requestClose} disabled={saving}>
-                {t("start.cancel")}
+              <button className="btn" onClick={quickUrl ? onClose : requestClose} disabled={saving}>
+                {quickUrl ? t("url.discard") : t("start.cancel")}
               </button>
               <button className="btn btn--primary" onClick={() => void save()} disabled={saving}>
                 {t("diary.save")}

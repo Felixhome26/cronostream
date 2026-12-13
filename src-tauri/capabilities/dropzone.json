@@ -8,6 +8,7 @@
     "core:window:allow-start-dragging",
     "core:window:allow-set-size",
     "core:window:allow-set-min-size",
-    "core:window:allow-set-max-size"
+    "core:window:allow-set-max-size",
+    "dialog:allow-message"
   ]
 }

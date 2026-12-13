@@ -1,8 +1,7 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openExternal } from "../utils/urlEntry";
+import { websiteUrl } from "../utils/websiteLinks";
 import { t } from "../i18n";
 import { useToast } from "../ToastContext";
-
-const SUPPORT_URL = "https://felixheck.de/cronostream/donatenow.html";
 
 // Coffee-cup button for the header row (project view) and the start screen's
 // top-right corner. In flow of the header instead of floating over the content,
@@ -18,7 +17,7 @@ export default function SupportLink({ className = "" }: { className?: string }) 
       title={t("support.title")}
       aria-label={t("support.title")}
       onClick={() => {
-        openUrl(SUPPORT_URL).catch(() => showToast(t("support.openError")));
+        void openExternal(websiteUrl("donate")).then((ok) => ok || showToast(t("support.openError")));
       }}
     >
       <svg

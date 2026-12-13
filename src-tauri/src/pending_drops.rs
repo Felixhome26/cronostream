@@ -71,6 +71,9 @@ pub struct PendingDropInfo {
     /// file moved or deleted after being dropped shows up as such in the
     /// UI instead of silently failing the import later.
     pub exists: bool,
+    /// For an Internet shortcut (`.url`, a web address the drop box took):
+    /// what it points to. Added as a link entry instead of a file.
+    pub link: Option<crate::dropped_urls::LinkInfo>,
 }
 
 /// Recursively collects every regular file under `dir` into `out`, skipping
@@ -258,6 +261,7 @@ pub fn list_pending_drops(
                 .unwrap_or_else(|| path.clone()),
             can_add: fsbrowse::can_add(&path_buf, kind),
             exists: path_buf.is_file(),
+            link: crate::dropped_urls::read_shortcut(&path_buf),
             kind,
             path,
         });

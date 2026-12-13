@@ -73,7 +73,7 @@ export const HELP_ES: HelpTexts = {
             "**Avisos únicos** aparecen la primera vez que se usa una función. **No volver a mostrar** los oculta para siempre.",
           ],
         },
-        { p: "Bajo el campo de búsqueda, **▶ Vídeos tutoriales ↗** abre en el navegador la sección de vídeos de la página de ayuda en felixheck.de, en el idioma de la interfaz." },
+        { p: "Bajo el campo de búsqueda, **▶ Vídeos tutoriales ↗** abre en el navegador la sección de vídeos de la página de ayuda en cronostream.app, en el idioma de la interfaz." },
         { p: "El centro de ayuda se cierra con Esc, la × o un clic fuera de él. La línea de tiempo sigue visible mientras tanto." },
       ],
     },
@@ -526,6 +526,7 @@ export const HELP_ES: HelpTexts = {
       title: "Arrastrar archivos a la ventana principal",
       blocks: [
         { p: "En cuanto se arrastran archivos sobre la ventana aparece una capa con «Soltar para añadir los archivos». Las carpetas se expanden en sus archivos y los archivos ocultos se omiten. Después se abre la ventana de revisión **Archivos en la bandeja**. Los **correos** también se pueden arrastrar directamente desde el programa de correo, igualmente a la bandeja y a una entrada de diario: en Windows, correos y adjuntos desde Outlook (clásico); varios correos arrastrados juntos desde Evolution se separan en correos individuales. Estos archivos se guardan temporalmente en los datos locales de la app (carpeta «dropped_files») y se borran tras añadirlos o quitarlos de la bandeja. Si no se puede tomar nada de lo arrastrado, aparece un mensaje." },
+        { p: "Las **direcciones web** se pueden arrastrar desde la barra de direcciones o desde un enlace del navegador (Firefox, Chrome, Opera, Edge, Brave). No se convierten en un archivo, sino en una entrada de diario con título, dirección y un botón de enlace; véase «Leer y editar entradas de diario». Una sola dirección abre el diálogo **Guardar dirección web** con título, dirección y nota (**Ctrl+Intro** guarda, **Esc** guarda la dirección sin nota, **Descartar** la tira). Varias direcciones a la vez se guardan sin diálogo. El título es el que el navegador entrega al arrastrar; la página en sí no se descarga. Si la dirección ya está guardada como entrada, CronoStream pregunta antes si debe guardarse otra vez. También los accesos directos .url del escritorio o de un gestor de archivos se convierten en estas entradas." },
       ],
     },
     "add-pruefen": {
@@ -555,6 +556,7 @@ export const HELP_ES: HelpTexts = {
         { p: "Sin ventana principal, la bandeja queda como icono en la bandeja del sistema y apenas usa memoria. Un clic izquierdo en el icono abre el círculo; el menú ofrece **Abrir bandeja** y **Salir**. Un clic derecho en el círculo o su ✕ lo devuelve a la bandeja del sistema, aunque la bandeja se haya abierto desde la ventana principal (el icono se crea entonces con el primer clic derecho), y **Salir** en su menú cierra el programa. Sin bandeja del sistema (por ejemplo, por falta de una biblioteca) el círculo permanece visible y su ✕ cierra entonces el programa. En GNOME el icono solo aparece con la extensión «AppIndicator». Si se cierra la ventana principal con la bandeja abierta, esta sigue funcionando y el icono permanece; entonces solo se cierra con **Salir** en el menú del clic derecho del icono." },
         { p: "En Wayland la app arranca a través de XWayland, porque Wayland no deja a una ventana elegir su posición ni mantenerse siempre delante, y la bandeja necesita ambas cosas. La ventana principal puede verse algo más borrosa con escala fraccionaria." },
         { p: "La lista se conserva al cerrar la app. En la ventana principal, el botón redondo **Archivos en la bandeja** abajo a la derecha muestra lo que espera; un clic abre la ventana de revisión." },
+        { p: "Las **direcciones web** también se pueden arrastrar a la bandeja. Esperan allí como los archivos (con título y momento del arrastre) y al pulsar **Añadir** en la ventana principal se convierten en entradas de enlace, con la fecha del arrastre. La ventana de revisión les da su propia ficha, con un aviso si la dirección ya existe. Si no hay ningún stream abierto, la bandeja lo indica y el círculo se despliega para ello." },
       ],
     },
     "add-uebersicht": {
@@ -928,6 +930,7 @@ export const HELP_ES: HelpTexts = {
       blocks: [
         { p: "Las entradas aparecen en la pista de documentos con su primera línea, la fecha y el número de adjuntos. Un clic abre la entrada para leerla; **Editar** (o el lápiz de la ficha), para cambiarla. Un clic en un adjunto lo abre en su programa predeterminado." },
         { p: "Si una entrada tiene varios adjuntos visibles, **Mostrar archivos** los muestra como clúster, y después se vuelve a abrir la entrada. Una entrada nueva queda en el historial como una importación y se puede deshacer. La búsqueda encuentra también el texto de las entradas de diario." },
+        { p: "Las **entradas de enlace** surgen al arrastrar una dirección web a la ventana o a la bandeja: entradas de diario con título, dirección y una nota opcional. Tienen su propia imagen de ficha, y el botón **Abrir la página en el navegador** abre la dirección en el navegador predeterminado. En el diálogo de edición, título, dirección y nota son campos separados; la búsqueda encuentra también la nota. Si se arrastra una dirección a un diálogo de diario abierto, sustituye la dirección del enlace; si no, va al texto." },
       ],
     },
     "aufn-aufnehmen": {
@@ -1179,7 +1182,7 @@ export const HELP_ES: HelpTexts = {
       blocks: [
         { p: "Al final de los ajustes aparecen la versión, los derechos de autor y el aviso de que CronoStream es software libre bajo la licencia EUPL-1.2 (gratuito y sin garantía, con enlace al código fuente). **Ver licencias de código abierto** abre bajo «Licencias» una lista con búsqueda que empieza por CronoStream mismo y abarca todos los componentes usados; un clic muestra el texto completo de la licencia." },
         { p: "La **taza de café** (descripción «Invítame a un café») en la cabecera, entre ? y pantalla completa, y arriba a la derecha en la pantalla de inicio, abre la página de donaciones en el navegador." },
-        { p: "**Actualizaciones:** de fábrica, CronoStream consulta como mucho una vez al día en felixheck.de si existe una versión más nueva (un archivo pequeño por HTTPS; solo se transmite la dirección IP, nada sobre el equipo, los archivos o los streams). Si la hay, aparece una vez por versión un aviso con **Descargar**; no se instala nada por sí solo. Sin conexión, la comprobación se queda en silencio. El interruptor **Buscar actualizaciones automáticamente** la desactiva (por equipo), **Buscar ahora** consulta al instante y avisa también si no hay conexión." },
+        { p: "**Actualizaciones:** de fábrica, CronoStream consulta como mucho una vez al día en cronostream.app si existe una versión más nueva (un archivo pequeño por HTTPS; solo se transmite la dirección IP, nada sobre el equipo, los archivos o los streams). Si de allí no llega una respuesta utilizable, se consulta como alternativa la dirección anterior felixheck.de, con el mismo archivo. Si hay una versión más nueva, aparece una vez por versión un aviso con **Novedades** y **Descargar**; no se instala nada por sí solo. Ambos botones están también en ⚙ › **Acerca de CronoStream**, en Actualizaciones, y abren páginas de cronostream.app en el navegador, siempre en el idioma de la interfaz. Sin conexión, la comprobación se queda en silencio. El interruptor **Buscar actualizaciones automáticamente** la desactiva (por equipo), **Buscar ahora** consulta al instante y avisa también si no hay conexión; puede tardar hasta 16 segundos." },
       ],
     },
 

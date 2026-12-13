@@ -73,7 +73,7 @@ export const HELP_EN: HelpTexts = {
             "**One-time hints** appear the first time a feature is used. **Don't show again** hides them for good.",
           ],
         },
-        { p: "Below the search field, **▶ Tutorial videos ↗** opens the video section of the help page on felixheck.de in the browser, in the interface language." },
+        { p: "Below the search field, **▶ Tutorial videos ↗** opens the video section of the help page on cronostream.app in the browser, in the interface language." },
         { p: "The Help Center closes with Esc, the × or a click next to it. The timeline stays visible meanwhile." },
       ],
     },
@@ -526,6 +526,7 @@ export const HELP_EN: HelpTexts = {
       title: "Drag files onto the main window",
       blocks: [
         { p: "As soon as files are dragged over the window, an overlay says “Release to add the files”. Folders are expanded into their files, hidden files are skipped. Then the **Dropped files** review window opens. **Emails** can also be dragged straight from the mail program, likewise into the drop box window and into a diary entry: on Windows, mails and attachments from Outlook (classic); several mails dragged together from Evolution are split into individual emails. Such files are kept temporarily in the local app data (folder “dropped_files”) and deleted after being added or removed from the drop box. If nothing can be taken from what was dragged, a message appears." },
+        { p: "**Web addresses** can be dragged from the address bar or from a link in the browser (Firefox, Chrome, Opera, Edge, Brave). They don't become a file but a diary entry with a title, the address and a link button, see “Reading and editing diary entries”. A single address opens the **Save web address** dialog with title, address and note (**Ctrl+Enter** saves, **Esc** files the address without a note, **Discard** throws it away). Several addresses at once are filed without a dialog. The title is the one the browser hands along when dragging; the page itself is not fetched. If the address is already filed as an entry, CronoStream first asks whether to file it again. .url shortcuts from the desktop or a file manager also become such entries." },
       ],
     },
     "add-pruefen": {
@@ -555,6 +556,7 @@ export const HELP_EN: HelpTexts = {
         { p: "Without a main window, the drop box sits in the system tray as an icon and needs very little memory. A left click on the icon opens the circle; the menu offers **Open drop box** and **Quit**. A right click on the circle or its ✕ puts it back in the tray, even if the drop box was opened from the main window (the tray icon is then created on the first right click), and **Quit** in the tray menu ends the program. Without a tray (for example because a library is missing) the circle stays visible, and its ✕ then ends the program. On GNOME the tray icon only appears with the “AppIndicator” extension. If the main window is closed while the drop box is open, the drop box keeps running and the tray icon stays; it is then only ended via **Quit** in the tray icon's right-click menu." },
         { p: "On Wayland the app starts through XWayland, because Wayland lets a window neither choose its own position nor stay on top, and the drop box needs both. The main window may look slightly softer under fractional scaling." },
         { p: "The list survives closing the app. In the main window, the round **Dropped files** button at the bottom right shows what is waiting; a click opens the review window." },
+        { p: "**Web addresses** can be dragged into the drop box too. They wait there like files (with title and the time of dragging) and become link entries when **Add** is clicked in the main window, dated to the time of dragging. The review window gives them their own tile, with a note if the address is already there. If no stream is open, the drop box says so, and the circle opens up for that." },
       ],
     },
     "add-uebersicht": {
@@ -928,6 +930,7 @@ export const HELP_EN: HelpTexts = {
       blocks: [
         { p: "Entries appear in the documents lane with their first line, the date and the number of attachments. A click opens the entry for reading, **Edit** (or the pencil on the tile) for changing it. Clicking an attachment opens it in its default program." },
         { p: "If an entry has several viewable attachments, **Show files** shows them as a cluster, after which the entry opens again. A new entry is recorded in the history like an import and can be undone. Search also finds the text of diary entries." },
+        { p: "**Link entries** arise when a web address is dragged into the window or the drop box: diary entries with a title, the address and an optional note. They have their own tile image, and the **Open page in browser** button opens the address in the default browser. In the edit dialog, title, address and note are separate fields; search also finds the note. If an address is dragged into an open diary dialog, it replaces the link address, otherwise it goes into the text." },
       ],
     },
     "aufn-aufnehmen": {
@@ -1179,7 +1182,7 @@ export const HELP_EN: HelpTexts = {
       blocks: [
         { p: "At the very bottom of the settings are the version, the copyright and a note that CronoStream is free software under the EUPL-1.2 license (free of charge and without warranty, with a link to the source code). **View open-source licenses** opens a searchable list titled “Licenses” that starts with CronoStream itself and covers all components used; a click shows the full license text." },
         { p: "The **coffee cup** (tooltip “Buy me a coffee”) in the header between ? and fullscreen, at the top right of the start screen, opens the donation page in the browser." },
-        { p: "**Updates:** by default, CronoStream asks felixheck.de at most once a day whether a newer version exists (a small file over HTTPS; only the IP address is transmitted, nothing about the computer, files or streams). If there is one, a notice with **Download** appears once per version; nothing is installed automatically. Without a connection, the check stays silent. The switch **Check for updates automatically** turns it off (per computer), **Check now** asks at once and also reports when there is no connection." },
+        { p: "**Updates:** by default, CronoStream asks cronostream.app at most once a day whether a newer version exists (a small file over HTTPS; only the IP address is transmitted, nothing about the computer, files or streams). If no usable answer comes from there, the former address felixheck.de is asked as a fallback, with the same file. If there is a newer version, a notice with **What's new?** and **Download** appears once per version; nothing is installed automatically. Both buttons are also in ⚙ › **About CronoStream** under Updates and open pages of cronostream.app in the browser, always in the interface language. Without a connection, the check stays silent. The switch **Check for updates automatically** turns it off (per computer), **Check now** asks at once and also reports when there is no connection; this can take up to 16 seconds." },
       ],
     },
 

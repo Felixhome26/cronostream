@@ -129,6 +129,10 @@
   color: var(--cs-accent-hover);
 }
 
+.toast__action--secondary {
+  font-weight: 500;
+}
+
 /* ---------- Global progress indicator (see ProgressContext.tsx) ---------- */
 
 .progress-indicator-stack {

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import { currentLanguage, t, type Language } from "../i18n";
+import { openExternal } from "../utils/urlEntry";
+import { websiteUrl } from "../utils/websiteLinks";
+import { t } from "../i18n";
 import { useToast } from "../ToastContext";
 import { HELP_CATEGORY_ORDER, HELP_TOPICS, helpTexts, type HelpBlock, type HelpCategory, type HelpTopic } from "../helpContent";
 
@@ -10,14 +11,6 @@ interface Props {
 }
 
 const TOPIC_BY_ID = new Map<string, HelpTopic>(HELP_TOPICS.map((topic) => [topic.id, topic]));
-
-/// The video section of the website's help page. Shipped app versions keep
-/// these addresses, so the website must not move them.
-const VIDEOS_URL: Record<Language, string> = {
-  de: "https://felixheck.de/cronostream/de/hilfe/#videos",
-  en: "https://felixheck.de/cronostream/en/help/#videos",
-  es: "https://felixheck.de/cronostream/es/ayuda/#videos",
-};
 
 /// `**bold**` is the only inline markup the help texts use (to make UI
 /// labels stand out); everything else is plain text.
@@ -264,7 +257,7 @@ export default function HelpCenter({ open, onClose }: Props) {
         className="btn--text help-center__videos"
         title={t("help.videosTitle")}
         onClick={() => {
-          openUrl(VIDEOS_URL[currentLanguage()]).catch(() => showToast(t("help.videosOpenError")));
+          void openExternal(websiteUrl("helpVideos")).then((ok) => ok || showToast(t("help.videosOpenError")));
         }}
       >
         <span aria-hidden="true">▶ </span>

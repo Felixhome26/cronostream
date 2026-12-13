@@ -15,6 +15,8 @@ import DateChoiceSelect from "./DateChoiceSelect";
 import { useEmailHeaders } from "../hooks/useEmailHeaders";
 import { formatDateTime } from "../utils/datetime";
 import { emailSenderName } from "../utils/timeline/itemText";
+import { composeUrlEntry, type DroppedUrl, knownUrls, saveUrlEntries } from "../utils/urlEntry";
+import DiaryDialog from "./DiaryDialog";
 
 const KIND_ICON: Record<string, string> = {
   image: "🖼️",
@@ -70,8 +72,17 @@ function loadManualReviewAfterImport(): boolean {
 /// and the `get_file_preview` match in `browse_commands.rs`. Asking for a
 /// preview of anything else is a guaranteed round-trip to an error, so the
 /// tile goes straight to its generic icon instead.
+/// The site a waiting web address belongs to, for its tile.
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./i, "");
+  } catch {
+    return url;
+  }
+}
+
 function isPreviewable(drop: PendingDropInfo): boolean {
-  if (!drop.exists) return false;
+  if (!drop.exists || drop.link) return false;
   if (drop.kind === "image" || drop.kind === "video") return true;
   if (drop.kind === "document") {
     const ext = drop.file_name.split(".").pop()?.toLowerCase();
@@ -126,6 +137,8 @@ export default function PendingDrops({ onImported, onToast, onCheckWithAi, onMan
   const { startOperation, finishOperation } = useProgress();
   const [drops, setDrops] = useState<PendingDropInfo[]>([]);
   const [open, setOpen] = useState(false);
+  // A single dragged-in web address opens the link form (DiaryDialog).
+  const [urlDialog, setUrlDialog] = useState<DroppedUrl | null>(null);
   // Highlights the whole timeline while a native drag hovers the main
   // window — same signal `DropZone.tsx` shows for the mini window, just
   // rendered as a full-window overlay here instead of a border.
@@ -222,6 +235,27 @@ export default function PendingDrops({ onImported, onToast, onCheckWithAi, onMan
     };
   }, [load]);
 
+  // Waiting web addresses (`drop.link`) that already have a link entry:
+  // the date of that entry, shown on the tile. Adding stays possible.
+  const [linkEarlier, setLinkEarlier] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const links = drops.filter((d) => d.link);
+    if (!open || links.length === 0) return;
+    let cancelled = false;
+    void knownUrls().then((known) => {
+      if (cancelled) return;
+      const found: Record<string, string> = {};
+      for (const d of links) {
+        const date = known.get(d.link!.url);
+        if (date) found[d.path] = date;
+      }
+      setLinkEarlier(found);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, drops]);
+
   // Dropping files straight onto the main window (as opposed to the mini
   // drop-box window — see `DropZone.tsx`) goes one step further than just
   // queueing them: it opens this same review modal right away, since the
@@ -244,6 +278,16 @@ export default function PendingDrops({ onImported, onToast, onCheckWithAi, onMan
         setDragOver(false);
         const problem = dropProblem(event);
         if (problem) onToast(problem);
+        if (event.urls.length === 1) {
+          setUrlDialog(event.urls[0]);
+        } else if (event.urls.length > 1) {
+          saveUrlEntries(event.urls)
+            .then((n) => {
+              if (n > 0) onToast(t(n === 1 ? "url.addedToast" : "url.addedToastMany"));
+              onImported();
+            })
+            .catch((e) => onToast(String(e || t("diary.saveError"))));
+        }
         const paths = event.paths;
         if (paths.length > 0) {
           invoke("add_pending_drops", { paths })
@@ -381,8 +425,49 @@ export default function PendingDrops({ onImported, onToast, onCheckWithAi, onMan
     return runBusy(addAllNow);
   }
 
+  /// Waiting web addresses become link entries, dated to when they were
+  /// dropped. Returns how many were saved and the first error, if any;
+  /// the saved ones leave the drop box.
+  async function addLinks(links: PendingDropInfo[]): Promise<{ saved: number; error: string | null }> {
+    const done: string[] = [];
+    let error: string | null = null;
+    for (const drop of links) {
+      const link = drop.link!;
+      try {
+        await invoke("save_diary_entry", {
+          id: null,
+          text: composeUrlEntry(link.title, link.url, ""),
+          timestamp: link.dropped_at ?? new Date().toISOString(),
+          removeAttachmentIds: [],
+          addAttachments: [],
+        });
+        done.push(drop.path);
+      } catch (e) {
+        error ??= typeof e === "string" ? e : t("diary.saveError");
+      }
+    }
+    if (done.length > 0) {
+      await invoke("remove_pending_drops", { paths: done }).catch(() => {});
+      forgetDateChoices(done);
+    }
+    return { saved: done.length, error };
+  }
+
   async function addAllNow() {
-    const paths = drops.filter((d) => d.can_add && d.exists).map((d) => d.path);
+    const ready = drops.filter((d) => d.can_add && d.exists);
+    const links = ready.filter((d) => d.link);
+    const paths = ready.filter((d) => !d.link).map((d) => d.path);
+    if (links.length > 0) {
+      const { saved, error } = await addLinks(links);
+      insertedThisOpen.current += saved;
+      if (saved > 0) onImported();
+      if (error) onToast(error);
+      else if (saved > 0 && paths.length === 0) onToast(t(saved === 1 ? "url.addedToast" : "url.addedToastMany"));
+      if (paths.length === 0) {
+        await load();
+        return;
+      }
+    }
     if (paths.length === 0) return;
     // A file whose dates cannot be read cannot be imported either (missing, a folder).
     await ensureDateInfos(paths);
@@ -446,12 +531,36 @@ export default function PendingDrops({ onImported, onToast, onCheckWithAi, onMan
   // The drag-over overlay has to show even with an empty tray (dragging a
   // file in for the very first time), so it renders ahead of the "nothing
   // to show" bail-out below rather than being folded into the same return.
+  // The web address form (a single address dropped on the window). Shown
+  // whether or not files wait in the tray, hence outside the bail-out below.
+  const urlForm = urlDialog && (
+    <DiaryDialog
+      entry={null}
+      initialTimestamp={new Date().toISOString()}
+      initialUrl={urlDialog.url}
+      initialTitle={urlDialog.title}
+      startInEdit
+      onSaved={() => {
+        onToast(t("url.addedToast"));
+        onImported();
+      }}
+      onClose={() => setUrlDialog(null)}
+      onShowFiles={() => {}}
+      onToast={onToast}
+    />
+  );
+
   if (drops.length === 0) {
-    return dragOver ? (
-      <div className="timeline-drop-overlay">
-        <div className="timeline-drop-overlay__hint">{t("timeline.dropHere")}</div>
-      </div>
-    ) : null;
+    return (
+      <>
+        {urlForm}
+        {dragOver && (
+          <div className="timeline-drop-overlay">
+            <div className="timeline-drop-overlay__hint">{t("timeline.dropHere")}</div>
+          </div>
+        )}
+      </>
+    );
   }
 
   const addableCount = drops.filter((d) => d.can_add && d.exists && !duplicates[d.path]).length;
@@ -484,6 +593,7 @@ export default function PendingDrops({ onImported, onToast, onCheckWithAi, onMan
 
   return (
     <>
+      {urlForm}
       {dragOver && (
         <div className="timeline-drop-overlay">
           <div className="timeline-drop-overlay__hint">{t("timeline.dropHere")}</div>
@@ -526,6 +636,43 @@ export default function PendingDrops({ onImported, onToast, onCheckWithAi, onMan
                 const preview = previews[drop.path];
                 const duplicate = duplicates[drop.path];
                 const mail = mailHeaders[drop.path];
+
+                if (drop.link) {
+                  const earlier = linkEarlier[drop.path];
+                  return (
+                    <div
+                      className={`pending-tile${drop.exists ? "" : " pending-tile--unusable"}`}
+                      key={drop.path}
+                      title={drop.link.url}
+                    >
+                      <div className="pending-tile__thumb">
+                        <img className="pending-tile__img" src="/url_entry.png" alt="" draggable={false} />
+                        <button
+                          className="pending-tile__remove"
+                          onClick={() => void discard(drop.path)}
+                          title={t("dropzone.remove")}
+                          aria-label={t("dropzone.remove")}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      {drop.link.dropped_at && (
+                        <div className="pending-tile__mail">{formatDateTime(drop.link.dropped_at)}</div>
+                      )}
+                      <div className="pending-tile__name">{drop.link.title}</div>
+                      <div className="pending-tile__mail">{hostOf(drop.link.url)}</div>
+                      {!drop.exists ? (
+                        <div className="pending-tile__note">{t("pending.missing")}</div>
+                      ) : (
+                        earlier && (
+                          <div className="pending-tile__note">
+                            {t("url.duplicateNotice").replace("{date}", formatDateTime(earlier) ?? "")}
+                          </div>
+                        )
+                      )}
+                    </div>
+                  );
+                }
 
                 // A likely duplicate gets its own full-width row instead
                 // of the normal single-thumbnail tile, so there's room

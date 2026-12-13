@@ -444,18 +444,16 @@ fn write_desktop_launcher(path: &Path, contents: &[u8]) -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
     }
+    // Desktop launchers only exist on Linux; elsewhere this is compiled but
+    // never reached.
+    #[cfg(not(target_os = "linux"))]
+    let _ = changed;
+    #[cfg(target_os = "linux")]
     if changed {
-        let mut gio = std::process::Command::new("gio");
-        for var in ["LD_LIBRARY_PATH", "LD_PRELOAD", "GIO_MODULE_DIR", "GSETTINGS_SCHEMA_DIR", "GDK_PIXBUF_MODULE_FILE", "APPDIR", "APPIMAGE"] {
-            gio.env_remove(var);
-        }
-        let _ = gio
+        let _ = crate::browse_commands::host_command("gio")
             .args(["set"])
             .arg(path)
             .args(["metadata::trusted", "true"])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
             .status();
     }
     Ok(())

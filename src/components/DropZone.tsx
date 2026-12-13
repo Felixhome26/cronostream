@@ -128,17 +128,29 @@ export default function DropZone({ mini, onMiniChange: setMini }: DropZoneProps)
         const showProblem = () => {
           if (problem) setError(problem);
         };
-        if (event.paths.length > 0) {
-          invoke("add_pending_drops", { paths: event.paths })
+        // Web addresses wait like files: as shortcut files in the drop
+        // store, which the main window adds as link entries dated to now.
+        const staged =
+          event.urls.length > 0
+            ? invoke<string[]>("stage_url_drops", { urls: event.urls }).catch(() => {
+                setError(t("dropzone.loadError"));
+                return [] as string[];
+              })
+            : Promise.resolve([] as string[]);
+        void staged.then((urlPaths) => {
+          const paths = [...event.paths, ...urlPaths];
+          if (paths.length === 0) {
+            showProblem();
+            return;
+          }
+          invoke("add_pending_drops", { paths })
             // The backend's change event normally refreshes us; reloading
             // here too keeps the list right even if nothing was inserted
             // (all paths already waiting) and no event was emitted.
             .then(() => load())
             .then(showProblem)
             .catch(() => setError(t("dropzone.loadError")));
-        } else {
-          showProblem();
-        }
+        });
       } else {
         setDragOver(false);
       }
@@ -241,8 +253,8 @@ export default function DropZone({ mini, onMiniChange: setMini }: DropZoneProps)
               key={drop.path}
               title={drop.path}
             >
-              <span className="dropzone__icon">{KIND_ICON[drop.kind] ?? KIND_ICON.other}</span>
-              <span className="dropzone__name">{drop.file_name}</span>
+              <span className="dropzone__icon">{drop.link ? "🔗" : (KIND_ICON[drop.kind] ?? KIND_ICON.other)}</span>
+              <span className="dropzone__name">{drop.link?.title ?? drop.file_name}</span>
               <button
                 className="dropzone__remove"
                 onClick={() => void remove(drop.path)}

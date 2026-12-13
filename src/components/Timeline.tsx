@@ -8,6 +8,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react";
+import { parseUrlEntry } from "../utils/urlEntry";
 import { invoke } from "../busy";
 import { listItems } from "../types";
 import type {
@@ -3838,7 +3839,7 @@ export default function Timeline({
       return <span className="timeline-tile__icon timeline-tile__icon--email">✉️</span>;
     }
     if (item.file_type === "diary") {
-      return <img src="/diary_entry.png" alt="" />;
+      return <img src={parseUrlEntry(item.diary_text) ? "/url_entry.png" : "/diary_entry.png"} alt="" />;
     }
     if (thumbs[item.id]) {
       return (
@@ -5048,7 +5049,7 @@ export default function Timeline({
                     ) : item.file_type === "email" ? (
                       <span className="timeline-tile__icon timeline-tile__icon--email">✉️</span>
                     ) : item.file_type === "diary" ? (
-                      <img src="/diary_entry.png" alt="" />
+                      <img src={parseUrlEntry(item.diary_text) ? "/url_entry.png" : "/diary_entry.png"} alt="" />
                     ) : item.file_type === "other" ? (
                       <WildcardIcon />
                     ) : (

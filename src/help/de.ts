@@ -74,7 +74,7 @@ export const HELP_DE: HelpTexts = {
             "**Einmalige Hinweise** erscheinen beim ersten Kontakt mit einer Funktion. **Nicht mehr anzeigen** blendet sie dauerhaft aus.",
           ],
         },
-        { p: "Unter dem Suchfeld öffnet **▶ Anleitungsvideos ↗** den Video-Abschnitt der Hilfe-Seite auf felixheck.de im Browser, in der Sprache der Oberfläche." },
+        { p: "Unter dem Suchfeld öffnet **▶ Anleitungsvideos ↗** den Video-Abschnitt der Hilfe-Seite auf cronostream.app im Browser, in der Sprache der Oberfläche." },
         { p: "Das Hilfe-Center schließt sich mit Esc, mit dem × oder durch einen Klick daneben. Die Zeitleiste bleibt dabei sichtbar." },
       ],
     },
@@ -527,6 +527,7 @@ export const HELP_DE: HelpTexts = {
       title: "Dateien auf das Hauptfenster ziehen",
       blocks: [
         { p: "Sobald Dateien über das Fenster gezogen werden, erscheint ein Schleier mit „Loslassen, um die Dateien einzufügen“. Ordner werden in ihre Dateien aufgelöst, versteckte Dateien übersprungen. Danach öffnet sich das Prüffenster **Abgelegte Dateien**. **E-Mails** lassen sich auch direkt aus dem Mailprogramm ziehen, ebenso ins Ablage-Fenster und in einen Tagebucheintrag: unter Windows Mails und Anhänge aus Outlook (klassisch), mehrere zusammen aus Evolution gezogene Mails werden in einzelne E-Mails aufgeteilt. Solche Dateien liegen vorübergehend in den lokalen App-Daten (Ordner „dropped_files“) und werden nach dem Hinzufügen oder Entfernen aus der Ablage gelöscht. Lässt sich aus dem Gezogenen nichts übernehmen, erscheint eine Meldung." },
+        { p: "**Webadressen** lassen sich aus der Adressleiste oder von einem Link im Browser ziehen (Firefox, Chrome, Opera, Edge, Brave). Sie werden keine Datei, sondern ein Tagebucheintrag mit Titel, Adresse und Link-Knopf, siehe „Tagebucheinträge lesen und bearbeiten“. Eine einzelne Adresse öffnet den Dialog **Webadresse ablegen** mit Titel, Adresse und Notiz (**Strg+Enter** speichert, **Esc** legt die Adresse ohne Notiz ab, **Verwerfen** wirft sie weg). Mehrere Adressen auf einmal werden ohne Dialog angelegt. Der Titel ist der, den der Browser beim Ziehen mitgibt; die Seite selbst wird nicht abgerufen. Ist die Adresse schon als Eintrag abgelegt, fragt CronoStream vorher, ob sie noch einmal angelegt werden soll. Auch .url-Verknüpfungen vom Desktop oder aus dem Dateimanager werden zu solchen Einträgen." },
       ],
     },
     "add-pruefen": {
@@ -556,6 +557,7 @@ export const HELP_DE: HelpTexts = {
         { p: "Ohne Hauptfenster liegt die Ablage als Symbol im Systemtray und braucht kaum Arbeitsspeicher. Ein Linksklick auf das Symbol öffnet den Kreis, das Menü bietet **Ablage öffnen** und **Beenden**. Ein Rechtsklick auf den Kreis oder sein ✕ legt ihn zurück ins Tray, auch wenn die Ablage aus dem Hauptfenster geöffnet wurde (das Tray-Symbol entsteht dann beim ersten Rechtsklick), **Beenden** im Tray-Menü beendet das Programm. Ohne Tray (etwa wegen einer fehlenden Bibliothek) bleibt der Kreis sichtbar, sein ✕ beendet dann das Programm. Unter GNOME zeigt sich das Tray-Symbol nur mit der Erweiterung „AppIndicator“. Wird das Hauptfenster geschlossen, während die Ablage offen ist, läuft sie weiter und das Tray-Symbol bleibt; beendet wird sie dann nur noch über **Beenden** im Rechtsklickmenü des Tray-Symbols." },
         { p: "Unter Wayland startet die App über XWayland, weil Wayland einem Fenster weder eine eigene Position noch „immer im Vordergrund“ erlaubt, die Ablage aber beides braucht. Das Hauptfenster kann dadurch bei Bruchteil-Skalierung etwas weicher wirken." },
         { p: "Die Liste überlebt das Schließen der App. Im Hauptfenster zeigt der runde Knopf **Abgelegte Dateien** unten rechts, was wartet. Ein Klick öffnet das Prüffenster." },
+        { p: "**Webadressen** lassen sich ebenfalls in die Ablage ziehen. Sie warten dort wie Dateien (mit Titel und Zeitpunkt des Ziehens) und werden beim **Hinzufügen** im Hauptfenster zu Link-Einträgen, datiert auf das Ziehen. Im Prüffenster haben sie eine eigene Kachel mit Hinweis auf eine schon vorhandene Adresse. Ist kein Stream geöffnet, meldet die Ablage das, und der Kreis klappt dafür auf." },
       ],
     },
     "add-uebersicht": {
@@ -929,6 +931,7 @@ export const HELP_DE: HelpTexts = {
       blocks: [
         { p: "Einträge erscheinen in der Dokumente-Spur mit der ersten Zeile, dem Datum und der Zahl der Anhänge. Ein Klick öffnet den Eintrag zum Lesen, **Bearbeiten** (oder der Stift auf der Kachel) zum Ändern. Ein Klick auf einen Anhang öffnet ihn im Standardprogramm." },
         { p: "Hat ein Eintrag mehrere ansehbare Anhänge, zeigt **Dateien anzeigen** sie als Cluster. Danach öffnet sich der Eintrag wieder. Ein neuer Eintrag steht im Protokoll wie ein Import und lässt sich zurücknehmen. Die Suche findet auch den Text von Tagebucheinträgen." },
+        { p: "**Link-Einträge** entstehen, wenn eine Webadresse in das Fenster oder in die Ablage gezogen wird: Tagebucheinträge mit Titel, Adresse und optionaler Notiz. Sie haben ein eigenes Kachelbild, und der Knopf **Seite im Browser öffnen** öffnet die Adresse im Standardbrowser. Im Bearbeiten-Dialog stehen Titel, Adresse und Notiz in getrennten Feldern; die Notiz findet auch die Suche. Wird bei geöffnetem Tagebuchdialog eine Adresse hineingezogen, ersetzt sie die Link-Adresse, sonst landet sie im Text." },
       ],
     },
     "aufn-aufnehmen": {
@@ -1180,7 +1183,7 @@ export const HELP_DE: HelpTexts = {
       blocks: [
         { p: "Ganz unten in den Einstellungen stehen Version, Urheberrecht und der Hinweis, dass CronoStream freie Software unter der Lizenz EUPL-1.2 ist (kostenlos und ohne Gewährleistung, mit Link zum Quellcode). **Open-Source-Lizenzen anzeigen** öffnet unter „Lizenzen“ eine durchsuchbare Liste, die mit CronoStream selbst beginnt und alle verwendeten Komponenten enthält. Ein Klick zeigt den vollständigen Lizenztext." },
         { p: "Die **Kaffeetasse** (Tooltip „Kaffee spendieren“) in der Kopfleiste zwischen ? und Vollbild, auf dem Startbildschirm oben rechts, öffnet die Spendenseite im Browser." },
-        { p: "**Updates:** Ab Werk fragt CronoStream höchstens einmal täglich bei felixheck.de nach, ob es eine neuere Version gibt (eine kleine Datei über HTTPS; übertragen wird nur die IP-Adresse, nichts über Rechner, Dateien oder Streams). Gibt es eine, erscheint einmal je Version ein Hinweis mit **Herunterladen**; installiert wird nichts von selbst. Ohne Verbindung bleibt die Prüfung still. Der Schalter **Automatisch nach Updates suchen** schaltet das ab (gilt je Rechner), **Jetzt prüfen** fragt sofort nach und meldet auch, wenn keine Verbindung besteht." },
+        { p: "**Updates:** Ab Werk fragt CronoStream höchstens einmal täglich bei cronostream.app nach, ob es eine neuere Version gibt (eine kleine Datei über HTTPS; übertragen wird nur die IP-Adresse, nichts über Rechner, Dateien oder Streams). Kommt von dort keine brauchbare Antwort, wird als Ausweichweg die frühere Adresse felixheck.de gefragt, mit derselben Datei. Gibt es eine neuere Version, erscheint einmal je Version ein Hinweis mit **Was ist neu?** und **Herunterladen**; installiert wird nichts von selbst. Beide Knöpfe stehen auch unter ⚙ › **Über CronoStream** bei den Updates und öffnen die Seiten von cronostream.app im Browser, immer in der Sprache der Oberfläche. Ohne Verbindung bleibt die Prüfung still. Der Schalter **Automatisch nach Updates suchen** schaltet das ab (gilt je Rechner), **Jetzt prüfen** fragt sofort nach und meldet auch, wenn keine Verbindung besteht; das kann bis zu 16 Sekunden dauern." },
       ],
     },
 
