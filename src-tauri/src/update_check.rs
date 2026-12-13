@@ -16,17 +16,12 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-/// The one file the check reads: `{ "version": "0.1.0" }`, at two addresses
-/// of the same file on the own server, so no third party sees it. HTTPS only,
-/// no redirects. The second is asked only when the first gives no usable
-/// answer, so the check survives one domain lapsing or misbehaving.
-/// Versions up to 0.1.x know only the second address: the website's
-/// .htaccess must keep serving it directly (no redirect), or those
-/// installations never hear of an update again.
-const LATEST_URLS: [&str; 2] = [
-    "https://cronostream.app/latest.json",
-    "https://felixheck.de/cronostream/latest.json",
-];
+/// The one file the check reads: `{ "version": "0.1.0" }`. HTTPS only, no
+/// redirects. Lives on the own server, so no third party sees it. Versions up
+/// to 0.1.x ask https://felixheck.de/cronostream/latest.json instead: the
+/// website's .htaccess must keep serving that address directly (no redirect),
+/// or those installations never hear of an update again.
+const LATEST_URL: &str = "https://cronostream.app/latest.json";
 
 /// Short enough that a dead connection never keeps a background thread
 /// around for long, long enough for a slow one.
@@ -62,20 +57,7 @@ fn is_newer(remote: &str, current: &str) -> bool {
     }
 }
 
-/// The first address that answers with a readable version wins; the error
-/// of the last one is reported only when none did.
 fn fetch_latest() -> Result<String, String> {
-    let mut last_error = String::new();
-    for url in LATEST_URLS {
-        match fetch_from(url) {
-            Ok(version) => return Ok(version),
-            Err(error) => last_error = format!("{url}: {error}"),
-        }
-    }
-    Err(last_error)
-}
-
-fn fetch_from(url: &str) -> Result<String, String> {
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(TIMEOUT))
         .user_agent("CronoStream")
@@ -83,7 +65,7 @@ fn fetch_from(url: &str) -> Result<String, String> {
         .max_redirects(0)
         .build();
     let agent = ureq::Agent::new_with_config(config);
-    let mut response = agent.get(url).call().map_err(|e| e.to_string())?;
+    let mut response = agent.get(LATEST_URL).call().map_err(|e| e.to_string())?;
     let body = response
         .body_mut()
         .with_config()
