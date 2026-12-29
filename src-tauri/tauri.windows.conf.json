@@ -10,6 +10,7 @@
       "ffmpeg-licenses/": "ffmpeg-licenses/"
     },
     "windows": {
+      "webviewInstallMode": { "type": "skip" },
       "nsis": {
         "installerHooks": "./windows/installer-hooks.nsh",
         "startMenuFolder": "CronoStream",

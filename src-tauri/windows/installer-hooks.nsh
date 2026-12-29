@@ -34,6 +34,16 @@
 ; before the template loads its languages, so ${LANG_GERMAN} isn't defined
 ; yet. $LANGUAGE is compared with the language ids instead.
 
+;
+; WebView2: the setup neither downloads nor contains Microsoft's installer
+; (webviewInstallMode "skip"); Windows 11 and an up-to-date Windows 10 have it.
+; Reason: Microsoft Defender reported the setup of 1.0.0 as Wacatac.B!ml, a
+; false alarm of its machine learning. That verdict is fickle: the build without
+; the download part was clean, and the same files with only a message box about
+; a missing WebView2 added here were reported again (VirusTotal, 2026-12-29).
+; So check every setup there before a release. The note about WebView2 is on the
+; download page instead.
+
 Var CronoStreamDropboxLink
 Var CronoStreamUninstallLink
 
