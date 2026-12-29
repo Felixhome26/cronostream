@@ -870,7 +870,7 @@ pub struct ReplaceOutcome {
 }
 
 /// "Datei im Stream ersetzen" — swaps each item's in-project file for
-/// the chosen new version (see `items::swap_item_file`): the old copy is
+/// the chosen new version (see `items::swap_item_file_prepared`): the old copy is
 /// deleted, the new one takes its place with a fresh thumbnail, size and
 /// hash, everything else about the item stays. One Replace action is logged
 /// for the whole batch; undoing it re-imports the originals from their
@@ -942,7 +942,11 @@ pub async fn replace_project_items(
                     }
                 };
                 let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
-                crate::items::swap_item_file_prepared(&current.conn, &project_path, &request.item_id, prepared)
+                let old = crate::items::swap_item_file_prepared(&current.conn, &project_path, &request.item_id, prepared)?;
+                let mut deletions = PendingDeletions::default();
+                old.into_iter().for_each(|file| deletions.file(file));
+                deletions.run(&project_path);
+                Ok(())
             });
             match swapped {
                 Ok(()) => {

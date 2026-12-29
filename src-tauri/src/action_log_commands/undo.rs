@@ -13,7 +13,7 @@ use crate::action_log::{self, ActionType, Conflict, LogEntry};
 use crate::items;
 use crate::settings;
 use crate::state::AppStateHandle;
-use crate::project_files::{self, PendingDeletions};
+use crate::project_files::PendingDeletions;
 use crate::timeline_commands;
 
 use super::log_list::{entry_table, is_phase_action};
@@ -225,8 +225,49 @@ impl PreparedRestores {
     }
 }
 
+/// What an undo does to files. The database side is one transaction, so
+/// everything that cannot be taken back waits for its commit, and what was
+/// written for it goes again if it fails.
+#[derive(Default)]
+pub(super) struct UndoFiles {
+    /// Copies the user wants gone with an undone import.
+    deletions: PendingDeletions,
+    /// Files a replacement had put in the place of the original.
+    replaced: Vec<std::path::PathBuf>,
+    diary_texts: Vec<crate::safe_io::StagedFile>,
+    /// Copied into the project for this undo.
+    added: Vec<std::path::PathBuf>,
+}
+
+impl UndoFiles {
+    fn committed(self, conn: &Connection, project_path: &Path) {
+        self.diary_texts.into_iter().for_each(crate::diary::put_text_file_in_place);
+        let mut deletions = self.deletions;
+        for file in self.replaced {
+            // A later step of the same undo may have used the path again.
+            let in_use = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM items WHERE stored_path = ?1 OR thumbnail_path = ?1)",
+                    params![file.to_string_lossy()],
+                    |row| row.get(0),
+                )
+                .unwrap_or(true);
+            if !in_use {
+                deletions.file(file);
+            }
+        }
+        deletions.run(project_path);
+    }
+
+    fn rolled_back(self) {
+        items::remove_stored_files(&self.added);
+    }
+}
+
 /// The shared core. Checks everything that could stop the undo *before*
-/// changing anything, so a refusal never leaves half the work applied.
+/// changing anything, and then does it in one transaction: an undo is there
+/// completely or not at all, whatever happens in the middle of it. It is also
+/// one wait for the disk instead of two per step.
 ///
 /// `pub(crate)` so the Papierkorb's "Wiederherstellen" can reach it: a
 /// restore *is* the undo of a removal, and routing it through here rather
@@ -321,14 +362,38 @@ pub(crate) fn undo_entries(
 
     precheck_plan(conn, &plan)?;
 
+    let mut files = UndoFiles::default();
+    let applied = apply_plan(conn, project_path, &plan, delete_copy.unwrap_or(false), prepared, &mut files);
+    match applied {
+        Ok(undone) => {
+            files.committed(conn, project_path);
+            Ok(UndoOutcome::Done { undone })
+        }
+        Err(e) => {
+            files.rolled_back();
+            Err(e)
+        }
+    }
+}
+
+/// Applies the plan and commits it. Returns the number of entries undone.
+fn apply_plan(
+    conn: &Connection,
+    project_path: &Path,
+    plan: &[i64],
+    delete_copy: bool,
+    prepared: &mut PreparedRestores,
+    files: &mut UndoFiles,
+) -> Result<usize, String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     let mut undone = 0usize;
-    for entry_id in plan {
-        let Some(target) = load_target(conn, entry_id)? else { continue };
+    for &entry_id in plan {
+        let Some(target) = load_target(&tx, entry_id)? else { continue };
         if target.reverted {
             continue;
         }
-        if apply_undo(conn, project_path, &target, delete_copy.unwrap_or(false), prepared)? {
-            conn.execute(
+        if apply_undo(&tx, project_path, &target, delete_copy, prepared, files)? {
+            tx.execute(
                 "UPDATE action_log_entry SET reverted = 1 WHERE id = ?1",
                 params![entry_id],
             )
@@ -336,8 +401,8 @@ pub(crate) fn undo_entries(
             undone += 1;
         }
     }
-
-    Ok(UndoOutcome::Done { undone })
+    tx.commit().map_err(|e| crate::trf!("Konnte Protokoll nicht aktualisieren: {e}", e = e))?;
+    Ok(undone)
 }
 
 pub(super) struct UndoTarget {
@@ -395,6 +460,7 @@ pub(super) fn apply_undo(
     target: &UndoTarget,
     delete_copy: bool,
     prepared: &mut PreparedRestores,
+    files: &mut UndoFiles,
 ) -> Result<bool, String> {
     match target.action_type {
         ActionType::Purge => Ok(false),
@@ -429,9 +495,8 @@ pub(super) fn apply_undo(
             if delete_copy {
                 // Inside the project folder only — `stored_path` is the
                 // copy this import created, never the user's original, and
-                // `project_files` refuses anything outside the project. The
-                // row's UPDATE above has already committed.
-                project_files::remove_item_files(project_path, &stored_path, thumbnail_path.as_deref());
+                // `project_files` refuses anything outside the project.
+                files.deletions.item_files(&stored_path, thumbnail_path.as_deref());
             }
             Ok(changed > 0)
         }
@@ -452,6 +517,7 @@ pub(super) fn apply_undo(
             // Taken for the old copy, it would be left in `prepared` and
             // deleted as unused.
             if let Some(item) = prepared.take(item_id) {
+                files.added.extend(item.stored_files());
                 items::update_restored_item_files(conn, item_id, item)?;
                 return Ok(true);
             }
@@ -472,7 +538,7 @@ pub(super) fn apply_undo(
             } else if crate::diary::revive_entry(conn, project_path, item_id)?.is_some() {
                 Ok(true)
             } else {
-                restore_from_source(conn, project_path, item_id)
+                restore_from_source(conn, project_path, item_id, files)
             }
         }
 
@@ -516,7 +582,10 @@ pub(super) fn apply_undo(
 
         ActionType::DiaryEdit => {
             let Some(item_id) = &target.item_id else { return Ok(false) };
-            crate::diary::put_text(conn, project_path, item_id, target.before_value.as_deref().unwrap_or(""))
+            let text_file = crate::diary::put_text(conn, project_path, item_id, target.before_value.as_deref().unwrap_or(""))?;
+            let changed = text_file.is_some();
+            files.diary_texts.extend(text_file);
+            Ok(changed)
         }
 
         // "Datei im Stream ersetzen" is undone by re-importing the
@@ -532,10 +601,15 @@ pub(super) fn apply_undo(
             let Some(source_path) = source_path.filter(|p| Path::new(p).is_file()) else {
                 return Err(replace_source_missing(&target.label));
             };
-            match prepared.take(item_id) {
-                Some(item) => items::swap_item_file_prepared(conn, project_path, item_id, item)?,
-                None => items::swap_item_file(conn, project_path, item_id, Path::new(&source_path))?,
-            }
+            let item = match prepared.take(item_id) {
+                Some(item) => item,
+                None => {
+                    let layout = std::sync::Arc::new(Layout::load(conn, project_path)?);
+                    items::swap_inputs(conn, item_id, &layout)?.prepare(project_path, Path::new(&source_path))?
+                }
+            };
+            files.added.extend(item.stored_files());
+            files.replaced.extend(items::swap_item_file_prepared(conn, project_path, item_id, item)?);
             Ok(true)
         }
 
@@ -646,7 +720,12 @@ pub(super) fn precheck_plan(conn: &Connection, plan: &[i64]) -> Result<(), Strin
 /// source file has also since moved, been renamed or deleted, this is a
 /// plain "not restorable" (`Ok(false)`), same as any other removal whose
 /// copy can't be brought back.
-pub(super) fn restore_from_source(conn: &Connection, project_path: &Path, item_id: &str) -> Result<bool, String> {
+fn restore_from_source(
+    conn: &Connection,
+    project_path: &Path,
+    item_id: &str,
+    files: &mut UndoFiles,
+) -> Result<bool, String> {
     let row: Option<(Option<String>, String, String, Option<f64>, String)> = conn
         .query_row(
             "SELECT source_path, resolved_timestamp, timestamp_source, video_frame_percent, stored_path
@@ -673,6 +752,7 @@ pub(super) fn restore_from_source(conn: &Connection, project_path: &Path, item_i
         &layout,
         Some(&stored_path),
     )?;
+    files.added.extend(prepared.stored_files());
     items::update_restored_item_files(conn, item_id, prepared)?;
 
     Ok(true)

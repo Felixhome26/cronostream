@@ -191,6 +191,53 @@ mod tests {
         assert!(is_live(&conn, "a"));
     }
 
+    /// Something goes wrong at the last step: nothing of the undo stays, in
+    /// the database or on disk, and doing it again works.
+    #[test]
+    fn an_undo_that_fails_midway_changes_nothing() {
+        let conn = test_conn();
+        let project = fresh_scratch_dir("project");
+        let source = fresh_scratch_dir("source").join("a.png");
+        write_test_png(&source);
+        let replacement = project.join("originals/ersatz.png");
+        std::fs::create_dir_all(replacement.parent().unwrap()).unwrap();
+        std::fs::write(&replacement, "neu").unwrap();
+        conn.execute(
+            "INSERT INTO items (id, original_filename, stored_path, file_type,
+                                resolved_timestamp, timestamp_source, added_at, source_path)
+             VALUES ('a', 'a.png', ?2, 'image', '2019-04-05T08:00:00+00:00', 'exif', '2024-01-01T00:00:00+00:00', ?1)",
+            params![source.to_string_lossy(), replacement.to_string_lossy()],
+        )
+        .unwrap();
+        action_log::record(&conn, ActionType::Import, &[LogEntry::presence("a", "a.png")]).unwrap();
+        let import = only_entry(&conn);
+        action_log::record(&conn, ActionType::Replace, &[LogEntry::presence("a", "a.png")]).unwrap();
+        let replace: i64 = conn.query_row("SELECT max(id) FROM action_log_entry", [], |row| row.get(0)).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER kaputt BEFORE UPDATE OF removed_at ON items BEGIN SELECT RAISE(ABORT, 'Platte voll'); END;",
+        )
+        .unwrap();
+        let undo = || undo_entries(&conn, &project, &[replace, import], Some(true), true, &mut PreparedRestores::default());
+        let stored = || conn.query_row("SELECT stored_path FROM items", [], |row| row.get::<_, String>(0)).unwrap();
+        let undone = || conn.query_row("SELECT count(*) FROM action_log_entry WHERE reverted = 1", [], |row| row.get::<_, i64>(0)).unwrap();
+        fn files_in(dir: &Path) -> usize {
+            let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+            entries.flatten().map(|e| if e.path().is_dir() { files_in(&e.path()) } else { 1 }).sum()
+        }
+
+        assert!(undo().unwrap_err().contains("Platte voll"));
+        assert_eq!((undone(), is_live(&conn, "a")), (0, true));
+        assert_eq!(stored(), replacement.to_string_lossy(), "still the replacement");
+        assert_eq!(std::fs::read_to_string(&replacement).unwrap(), "neu");
+        assert_eq!(files_in(&project), 1, "the original copied in for the undo is gone again");
+
+        conn.execute_batch("DROP TRIGGER kaputt").unwrap();
+        assert!(matches!(undo().unwrap(), UndoOutcome::Done { undone: 2 }));
+        assert_eq!((undone(), is_live(&conn, "a")), (2, false));
+        assert_eq!(files_in(&project), 0, "replacement and copy deleted");
+        assert!(source.is_file(), "the user's own file is never touched");
+    }
+
     /// With a folder scheme the prepared copy gets the path the deleted one
     /// had. It must not be taken for that old copy and cleaned up as unused.
     #[test]
@@ -323,7 +370,7 @@ mod tests {
         let conn = test_conn();
         insert_item(&conn, "a", "Alt", None);
         conn.execute("UPDATE items SET file_type = 'diary', extracted_text = 'Alt'", []).unwrap();
-        assert!(crate::diary::put_text(&conn, &project, "a", "Neu\nZeile zwei").unwrap());
+        crate::diary::put_text_file_in_place(crate::diary::put_text(&conn, &project, "a", "Neu\nZeile zwei").unwrap().unwrap());
         let change = LogEntry {
             item_id: Some("a".into()),
             label: "Neu".into(),
@@ -338,7 +385,7 @@ mod tests {
             conn.query_row("SELECT original_filename, extracted_text FROM items", [], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
         assert_eq!(row, ("Alt".to_string(), "Alt".to_string()));
         assert_eq!(std::fs::read_to_string(crate::diary::entry_dir(&project, "a").join("entry.txt")).unwrap(), "Alt");
-        assert!(!crate::diary::put_text(&conn, &project, "gibt es nicht", "x").unwrap());
+        assert!(crate::diary::put_text(&conn, &project, "gibt es nicht", "x").unwrap().is_none());
         std::fs::remove_dir_all(&project).ok();
     }
 

@@ -730,25 +730,6 @@ pub fn update_restored_item_files(conn: &Connection, item_id: &str, prepared: Pr
     Ok(())
 }
 
-/// Swaps the file behind an *existing* item for `new_file`, keeping
-/// everything else about the item (date and its source, rotation, display
-/// name, notes, `source_path`, original filename) exactly as it was.
-///
-/// The new file is copied in and thumbnailed first (`prepare_item`, with the
-/// item's own date passed as override so a compressed file that lost its
-/// EXIF cannot move the item); only when that succeeded is the row updated
-/// and the old in-project copy deleted, so a failure leaves the old file
-/// untouched. The cached hashes belong to the old content and are dropped.
-///
-/// Shared by "Datei im Stream ersetzen" and by undoing it (where
-/// `new_file` is the item's original source file), which keeps the swap
-/// logic in one place. `removed_at` is deliberately left alone.
-pub fn swap_item_file(conn: &Connection, project_path: &Path, item_id: &str, new_file: &Path) -> Result<(), String> {
-    let inputs = swap_inputs(conn, item_id, &Arc::new(Layout::load(conn, project_path)?))?;
-    let prepared = inputs.prepare(project_path, new_file)?;
-    swap_item_file_prepared(conn, project_path, item_id, prepared)
-}
-
 /// What preparing a replacement file for an item needs from the database —
 /// read under the project lock, so the slow part (`prepare`: copying,
 /// thumbnailing) can run without it.
@@ -798,16 +779,23 @@ pub(crate) fn swap_inputs(conn: &Connection, item_id: &str, layout: &Arc<Layout>
     })
 }
 
-/// The database half of `swap_item_file`, for a replacement already
-/// prepared: points the row at the new file and only then deletes the old
-/// copy. On any failure the prepared files are removed again and the old
-/// file is untouched.
+/// Swaps the file behind an *existing* item for one already prepared
+/// (`SwapInputs::prepare`), keeping everything else about the item (date and
+/// its source, rotation, display name, notes, `source_path`, original
+/// filename) exactly as it was. `removed_at` is deliberately left alone. The
+/// cached hashes belong to the old content and are dropped.
+///
+/// Returns the old copy and its thumbnail, for the caller to delete once the
+/// change is committed. On any failure the prepared files are removed again.
+///
+/// Shared by "Datei im Stream ersetzen" and by undoing it (where the new
+/// file is the item's original source file).
 pub(crate) fn swap_item_file_prepared(
     conn: &Connection,
     project_path: &Path,
     item_id: &str,
     prepared: PreparedItem,
-) -> Result<(), String> {
+) -> Result<Vec<PathBuf>, String> {
     let new_stored = prepared.stored_path.to_string_lossy().to_string();
     let new_thumb = prepared.thumbnail_path.as_ref().map(|p| p.to_string_lossy().to_string());
     let discard_new = || crate::project_files::remove_item_files(project_path, &new_stored, new_thumb.as_deref());
@@ -855,10 +843,10 @@ pub(crate) fn swap_item_file_prepared(
         crate::duplicate_hash::store_quick_hash(conn, item_id, hash);
     }
 
-    if old_stored != new_stored {
-        crate::project_files::remove_item_files(project_path, &old_stored, old_thumb.as_deref());
+    if old_stored == new_stored {
+        return Ok(Vec::new());
     }
-    Ok(())
+    Ok(std::iter::once(old_stored).chain(old_thumb).map(PathBuf::from).collect())
 }
 
 pub(crate) fn kind_str(kind: FileKind) -> &'static str {

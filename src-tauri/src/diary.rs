@@ -226,15 +226,21 @@ pub async fn save_diary_entry(
 
 /// The database has the text by now and is what counts; a text file that
 /// cannot be replaced is brought up to date by the next change.
-fn put_text_file_in_place(text_file: crate::safe_io::StagedFile) {
+pub(crate) fn put_text_file_in_place(text_file: crate::safe_io::StagedFile) {
     if let Err(e) = text_file.put_in_place() {
         eprintln!("Tagebuch: Textdatei nicht ersetzt: {e}");
     }
 }
 
-/// Gives an entry another text (undoing an edit). False if there is no such
-/// entry.
-pub(crate) fn put_text(conn: &Connection, project: &Path, id: &str, text: &str) -> Result<bool, String> {
+/// Gives an entry another text (undoing an edit). `None` if there is no such
+/// entry, otherwise its text file, to be put in place
+/// (`put_text_file_in_place`) once the change is committed.
+pub(crate) fn put_text(
+    conn: &Connection,
+    project: &Path,
+    id: &str,
+    text: &str,
+) -> Result<Option<crate::safe_io::StagedFile>, String> {
     let failed = |e: std::io::Error| crate::trf!("Konnte Eintrag nicht speichern: {e}", e = e);
     let dir = entry_dir(project, id);
     std::fs::create_dir_all(&dir).map_err(failed)?;
@@ -245,11 +251,7 @@ pub(crate) fn put_text(conn: &Connection, project: &Path, id: &str, text: &str) 
             params![title_from_text(text), text, id, DIARY_KIND],
         )
         .map_err(|e| crate::trf!("Konnte Eintrag nicht speichern: {e}", e = e))?;
-    if changed == 0 {
-        return Ok(false);
-    }
-    put_text_file_in_place(text_file);
-    Ok(true)
+    Ok((changed > 0).then_some(text_file))
 }
 
 #[allow(clippy::too_many_arguments)]
