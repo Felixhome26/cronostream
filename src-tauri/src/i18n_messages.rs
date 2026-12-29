@@ -4,6 +4,31 @@
 
 pub const MESSAGES: &[(&str, &str, &str)] = &[
     (
+        "Das Enddatum liegt vor dem Startdatum.",
+        "The end date is before the start date.",
+        "La fecha final es anterior a la inicial.",
+    ),
+    (
+        "Diese Ansicht zeigt nur Bilder.",
+        "This view only shows pictures.",
+        "Esta vista solo muestra imágenes.",
+    ),
+    (
+        "Protokolleintrag ohne Inhalt",
+        "Log entry without content",
+        "Entrada del historial sin contenido",
+    ),
+    (
+        "Die Datei ist nur online gespeichert.",
+        "The file is only stored online.",
+        "El archivo solo está guardado en línea.",
+    ),
+    (
+        "Dieser Windows-Ausgabe fehlt das „Media Feature Pack“ von Microsoft.",
+        "This edition of Windows lacks Microsoft’s “Media Feature Pack”.",
+        "A esta edición de Windows le falta el «Media Feature Pack» de Microsoft.",
+    ),
+    (
         "„{path}“ ist kein Ordner.",
         "“{path}” is not a folder.",
         "«{path}» no es una carpeta.",
@@ -298,11 +323,6 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
         "Dieser Ordner enthält keinen Stream.",
         "This folder does not contain a stream.",
         "Esta carpeta no contiene ningún stream.",
-    ),
-    (
-        "Dieser Ordner enthält mehr als {MAX_INDEX_ENTRIES} Dateien – zu viele, um ihn auf einmal zu durchsuchen. Bitte einen spezifischeren Unterordner wählen.",
-        "This folder contains more than {MAX_INDEX_ENTRIES} files – too many to search at once. Please choose a more specific subfolder.",
-        "Esta carpeta contiene más de {MAX_INDEX_ENTRIES} archivos: demasiados para buscar de una vez. Elegir una subcarpeta más concreta.",
     ),
     (
         "Dieser Ordner enthält mit allen Unterordnern mehr als {MAX_WALK_ENTRIES} Dateien – zu viele, um alles auf einmal anzuzeigen. Bitte „Dateien in Unterordnern anzeigen“ ausschalten oder einen spezifischeren Unterordner wählen.",
@@ -880,11 +900,6 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
         "No se pudo guardar una copia del historial: {e}",
     ),
     (
-        "Konnte den Ordner nicht löschen: {e}",
-        "Could not delete the folder: {e}",
-        "No se pudo eliminar la carpeta: {e}",
-    ),
-    (
         "Konnte den Pfad nicht auflösen: {e}",
         "Could not resolve the path: {e}",
         "No se pudo resolver la ruta: {e}",
@@ -1235,14 +1250,24 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
         "No se pudo procesar la contraseña: {e}",
     ),
     (
-        "„{name}“ ist ein Programm oder Skript und wird beim Öffnen ausgeführt. Trotzdem öffnen?",
-        "“{name}” is a program or script and runs when opened. Open anyway?",
-        "«{name}» es un programa o script y se ejecuta al abrirlo. ¿Abrir de todos modos?",
+        "„{name}“ ist ein Programm, ein Skript oder eine Systemdatei und kann beim Öffnen Befehle ausführen. Trotzdem öffnen?",
+        "“{name}” is a program, a script or a system file and can run commands when opened. Open anyway?",
+        "«{name}» es un programa, un script o un archivo del sistema y puede ejecutar comandos al abrirlo. ¿Abrir de todos modos?",
     ),
     (
-        "Programm öffnen?",
-        "Open program?",
-        "¿Abrir programa?",
+        "„{name}“ kann Makros enthalten, also Programmcode, der beim Öffnen des Dokuments ausgeführt wird. Trotzdem öffnen?",
+        "“{name}” can contain macros, that is, program code that runs when the document is opened. Open anyway?",
+        "«{name}» puede contener macros, es decir, código de programa que se ejecuta al abrir el documento. ¿Abrir de todos modos?",
+    ),
+    (
+        "„{name}“ ist ein Datenträgerabbild oder Installationspaket und kann Programme enthalten. Trotzdem öffnen?",
+        "“{name}” is a disk image or installation package and can contain programs. Open anyway?",
+        "«{name}» es una imagen de disco o un paquete de instalación y puede contener programas. ¿Abrir de todos modos?",
+    ),
+    (
+        "Datei öffnen?",
+        "Open file?",
+        "¿Abrir archivo?",
     ),
     ("Öffnen", "Open", "Abrir"),
     ("Abbrechen", "Cancel", "Cancelar"),
@@ -1295,5 +1320,137 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
         "Konnte das Deinstallationsprogramm nicht starten: {e}",
         "Could not start the uninstaller: {e}",
         "No se pudo iniciar el desinstalador: {e}",
+    ),
+    (
+        "Gerade werden die Ordner aufgeräumt. Bitte warten, bis das fertig ist.",
+        "The folders are being tidied right now. Please wait until that has finished.",
+        "Se están ordenando las carpetas. Hay que esperar a que termine.",
+    ),
+    (
+        "Gerade arbeitet noch ein anderer Vorgang mit den Dateien dieses Streams (Sicherung, Kopie, Import oder Prüfung). Bitte warten, bis er fertig ist.",
+        "Something else is still working with this stream's files (backup, copy, import or check). Please wait until it has finished.",
+        "Otra operación sigue usando los archivos de este stream (copia de seguridad, copia, importación o comprobación). Hay que esperar a que termine.",
+    ),
+    ("Dieser Stream wird gerade gelöscht.", "This stream is being deleted right now.", "Este stream se está eliminando ahora mismo."),
+    ("Abgebrochen", "Cancelled", "Cancelado"),
+    (
+        "Die Datei ließ sich nicht öffnen. Möglicherweise ist für diese Dateiart kein Programm eingerichtet.",
+        "The file could not be opened. There may be no program set up for this file type.",
+        "No se pudo abrir el archivo. Es posible que no haya ningún programa configurado para este tipo de archivo.",
+    ),
+    (
+        "Angehalten: Das Laufwerk meldet einen Fehler ({e}). Vor dem nächsten Versuch das Laufwerk prüfen.",
+        "Stopped: the drive reports an error ({e}). Check the drive before trying again.",
+        "Detenido: la unidad informa de un error ({e}). Conviene comprobar la unidad antes de volver a intentarlo.",
+    ),
+    (
+        "Angehalten: {n} Dateien hintereinander ließen sich nicht verschieben. Letzter Grund: {e}",
+        "Stopped: {n} files in a row could not be moved. Last reason: {e}",
+        "Detenido: no se pudieron mover {n} archivos seguidos. Último motivo: {e}",
+    ),
+    (
+        "Angehalten: Das Laufwerk antwortet ungewöhnlich langsam. Vor dem nächsten Versuch das Laufwerk prüfen.",
+        "Stopped: the drive is responding unusually slowly. Check the drive before trying again.",
+        "Detenido: la unidad responde con una lentitud inusual. Conviene comprobar la unidad antes de volver a intentarlo.",
+    ),
+    (
+        "Die Datei liegt nicht im Ordner dieses Streams.",
+        "The file is not in this stream's folder.",
+        "El archivo no está en la carpeta de este stream.",
+    ),
+    (
+        "Konnte Datei nicht umbenennen: {e}",
+        "Could not rename the file: {e}",
+        "No se pudo cambiar el nombre del archivo: {e}",
+    ),
+    (
+        "Die Kopie ist vollständig, der Ordner ließ sich aber nicht umbenennen ({e}). Er liegt unter „{path}“ und muss von Hand in „{name}“ umbenannt werden.",
+        "The copy is complete, but its folder could not be renamed ({e}). It is at “{path}” and has to be renamed to “{name}” by hand.",
+        "La copia está completa, pero no se pudo cambiar el nombre de la carpeta ({e}). Está en «{path}» y hay que cambiarle el nombre a mano por «{name}».",
+    ),
+    (
+        "Der Ordner lässt sich nicht löschen ({e}). Meist ist noch eine Datei daraus in einem anderen Programm geöffnet. Es wurde nichts gelöscht.",
+        "The folder cannot be deleted ({e}). Usually one of its files is still open in another program. Nothing was deleted.",
+        "No se puede eliminar la carpeta ({e}). Normalmente uno de sus archivos sigue abierto en otro programa. No se eliminó nada.",
+    ),
+    (
+        "Dieses Video lässt sich hier nicht wiedergeben. Handyvideos im Format HEVC (H.265) brauchen unter Windows die „HEVC-Videoerweiterungen“ aus dem Microsoft Store. Die Datei selbst ist unverändert im Stream.",
+        "This video cannot be played here. Phone videos in HEVC (H.265) format need the “HEVC Video Extensions” from the Microsoft Store on Windows. The file itself is in the stream, unchanged.",
+        "Este vídeo no se puede reproducir aquí. Los vídeos de móvil en formato HEVC (H.265) necesitan en Windows las «Extensiones de vídeo HEVC» de Microsoft Store. El archivo en sí está en el stream, sin cambios.",
+    ),
+    (
+        "Die Datei wird gerade von einem anderen Programm benutzt",
+        "The file is currently being used by another program",
+        "Otro programa está usando el archivo",
+    ),
+    (
+        "Der Datenträger antwortet nicht oder ist beschädigt",
+        "The drive does not respond or is damaged",
+        "La unidad no responde o está dañada",
+    ),
+    (
+        "Dafür fehlt die Berechtigung",
+        "The permission for this is missing",
+        "Falta el permiso para hacerlo",
+    ),
+    (
+        "Auf dem Datenträger ist kein Platz mehr frei",
+        "There is no space left on the drive",
+        "No queda espacio libre en la unidad",
+    ),
+    (
+        "Der Name ist zu lang für diesen Datenträger oder enthält unerlaubte Zeichen",
+        "The name is too long for this drive or contains characters it does not allow",
+        "El nombre es demasiado largo para esta unidad o contiene caracteres no permitidos",
+    ),
+    (
+        "Der Datenträger ist schreibgeschützt",
+        "The drive is write-protected",
+        "La unidad está protegida contra escritura",
+    ),
+    (
+        "Datei oder Ordner nicht gefunden",
+        "File or folder not found",
+        "No se encuentra el archivo o la carpeta",
+    ),
+    (
+        "Unter diesem Namen gibt es bereits eine Datei oder einen Ordner",
+        "There already is a file or folder with this name",
+        "Ya existe un archivo o una carpeta con este nombre",
+    ),
+    (
+        "Die Datei ist zu groß für diesen Datenträger",
+        "The file is too large for this drive",
+        "El archivo es demasiado grande para esta unidad",
+    ),
+    (
+        "Die Netzwerkverbindung ist unterbrochen",
+        "The network connection is interrupted",
+        "La conexión de red se ha interrumpido",
+    ),
+    (
+        "Das PDF ist mit einem Passwort geschützt",
+        "The PDF is protected with a password",
+        "El PDF está protegido con contraseña",
+    ),
+    (
+        "Das PDF ist beschädigt oder keine gültige PDF-Datei",
+        "The PDF is damaged or not a valid PDF file",
+        "El PDF está dañado o no es un archivo PDF válido",
+    ),
+    (
+        "Konnte Datei nicht speichern: {e}",
+        "Could not save the file: {e}",
+        "No se pudo guardar el archivo: {e}",
+    ),
+    (
+        "cronostream-ki-metadaten-export_{stamp}.txt",
+        "cronostream-ai-metadata-export_{stamp}.txt",
+        "cronostream-exportacion-metadatos-ia_{stamp}.txt",
+    ),
+    (
+        "Pfadliste.txt",
+        "Path list.txt",
+        "Lista de rutas.txt",
     ),
 ];

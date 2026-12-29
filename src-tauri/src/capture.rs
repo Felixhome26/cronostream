@@ -858,17 +858,30 @@ impl Session {
         }
     }
 
-    /// Joins the segments losslessly into the final file and returns it.
+    /// Joins the segments losslessly into the final file and returns it. If
+    /// that fails (the disk is full, say) the segments stay, so it can be
+    /// tried again.
     fn finish(&mut self) -> Result<PathBuf, String> {
-        // The next take picks its encoding afresh.
-        let profile = self.profile.take();
-        let (Some(profile), false) = (profile, self.segments.is_empty()) else {
+        let (Some(profile), false) = (self.profile.clone(), self.segments.is_empty()) else {
+            self.profile = None;
             return Err(crate::i18n::tr("Es wurden keine Daten aufgezeichnet – bitte noch einmal versuchen.").to_string());
         };
         let dir = staging_root().join(Uuid::new_v4().to_string());
         std::fs::create_dir_all(&dir).map_err(|e| crate::trf!("Konnte den Zwischenspeicher nicht anlegen: {e}", e = e))?;
         let output = dir.join(format!("aufnahme.{}", profile.extension));
+        if let Err(e) = self.join_segments(&profile, &output) {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(e);
+        }
+        // The next take picks its encoding afresh.
+        self.profile = None;
+        for segment in self.segments.drain(..) {
+            let _ = std::fs::remove_file(segment);
+        }
+        Ok(output)
+    }
 
+    fn join_segments(&self, profile: &Profile, output: &Path) -> Result<(), String> {
         // The concat demuxer's list: single quotes keep backslashes in
         // Windows paths literal; a quote inside is closed, escaped, reopened.
         let list: String = self
@@ -893,23 +906,19 @@ impl Session {
             // Index up front so playback can start before the whole file is
             // read. An MP4 muxer option — WebM's muxer would reject it.
             .args(if matches!(profile.extension, "mp4" | "m4a") { &["-movflags", "+faststart"][..] } else { &[] })
-            .arg(&output);
+            .arg(output);
         // Only remuxes (`-c copy`), so even an hour of video is done in
         // seconds; the limit only catches an ffmpeg that hangs.
         let result = ffmpeg_tool::output_with_timeout(&mut concat, std::time::Duration::from_secs(600))
             .map_err(|e| crate::trf!("ffmpeg ist fehlgeschlagen: {e}", e = e))?;
 
-        for segment in self.segments.drain(..) {
-            let _ = std::fs::remove_file(segment);
-        }
         let _ = std::fs::remove_file(&list_path);
 
         if !result.status.success() || !output.is_file() {
-            let _ = std::fs::remove_dir_all(&dir);
             let stderr = String::from_utf8_lossy(&result.stderr);
             return Err(crate::trf!("Die Aufnahme konnte nicht fertiggestellt werden: {detail}", detail = stderr.trim()));
         }
-        Ok(output)
+        Ok(())
     }
 
     fn close(mut self) {
@@ -1011,21 +1020,38 @@ pub async fn capture_pause() -> Result<(), String> {
     .await
 }
 
-/// Ends the take and returns the finished file (in the staging area). The
-/// devices are released — the review phase doesn't need them.
+/// How stopping went: the finished file, or why it could not be put
+/// together although the recorded parts are there — then stopping can be
+/// tried again.
+#[derive(Serialize)]
+pub struct Stopped {
+    path: Option<String>,
+    error: Option<String>,
+}
+
+/// Ends the take; the finished file lies in the staging area. The devices
+/// are released — the review phase doesn't need them.
 #[tauri::command]
-pub async fn capture_stop(media: tauri::State<'_, MediaServerHandle>) -> Result<String, String> {
-    let path = blocking(|| {
+pub async fn capture_stop(media: tauri::State<'_, MediaServerHandle>) -> Result<Stopped, String> {
+    let finished = blocking(|| {
         with_session(|session| {
             session.halt();
-            session.finish()
+            match session.finish() {
+                Ok(path) => Ok(Ok(path)),
+                Err(e) if !session.segments.is_empty() => Ok(Err(e)),
+                Err(e) => Err(e),
+            }
         })
     })
     .await?;
+    let path = match finished {
+        Ok(path) => path,
+        Err(e) => return Ok(Stopped { path: None, error: Some(e) }),
+    };
     // So the review player can stream it from the loopback media server.
     let root = staging_root();
     media.allow_dir(&root, true);
-    Ok(path.to_string_lossy().to_string())
+    Ok(Stopped { path: Some(path.to_string_lossy().to_string()), error: None })
 }
 
 /// Closes the session `token` names — and only that one: a dialog closing
@@ -1116,6 +1142,44 @@ mod tests {
         assert_eq!(profiles(Mode::Video, only_free)[0].video[1], "libvpx-vp9");
         assert_eq!(profiles(Mode::Audio, only_free)[0].extension, "weba");
         assert!(profiles(Mode::Video, |_| false).is_empty());
+    }
+
+    /// A full disk while the parts are joined must not cost the recording.
+    #[test]
+    fn a_take_that_cannot_be_finished_keeps_its_parts() {
+        let parts_dir = std::env::temp_dir().join(format!("cronostream-capture-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&parts_dir).unwrap();
+        let part = parts_dir.join("part-0-0.mka");
+        std::fs::write(&part, "kein Ton").unwrap();
+        let profile = Profile { video: Vec::new(), audio: Vec::new(), extension: "weba" };
+        let mut session = Session {
+            token: String::new(),
+            mode: Mode::Audio,
+            video: None,
+            audio: None,
+            parts_dir: parts_dir.clone(),
+            segments: vec![part.clone()],
+            running: None,
+            variant: None,
+            profile: Some(profile),
+            frames: Channel::new(|_| Ok(())),
+            events: Channel::new(|_| Ok(())),
+        };
+        assert!(session.finish().is_err());
+        assert!(part.is_file() && session.segments.len() == 1 && session.profile.is_some());
+
+        // Whatever was in the way is gone: the same take can be finished.
+        let made = ffmpeg_tool::command("ffmpeg")
+            .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=1", "-c:a", "libopus"])
+            .arg(&part)
+            .status();
+        if made.is_ok_and(|status| status.success()) {
+            let finished = session.finish().unwrap();
+            assert!(finished.is_file() && !part.exists() && session.segments.is_empty());
+            std::fs::remove_dir_all(finished.parent().unwrap()).ok();
+        }
+        session.close();
+        assert!(!parts_dir.exists());
     }
 
     #[test]

@@ -236,6 +236,8 @@ const EDGE_MARGIN = 16;
 // where it was opened to where it rendered. Just enough slack to cross a
 // gap without the pile collapsing, and no more — see checkClusterStillHovered.
 const PILE_HOVER_MARGIN = 16;
+// How long after closing the detail viewer nothing closes the pile under it.
+const VIEWER_CLOSED_GRACE_MS = 300;
 // Hover intent before a cluster fans out. Opening on the bare mouseenter
 // meant a single sweep across the timeline opened and collapsed every
 // cluster it crossed, which reads as the whole surface twitching. Closing
@@ -841,6 +843,7 @@ export default function Timeline({
   // closed over when the timer was started; a plain state closure would be
   // stale there the way pixelsPerDayRef's comment describes for that case.
   const viewerOpenRef = useRef(false);
+  const viewerClosedAtRef = useRef(-Infinity);
 
   const autoFitDone = useRef(false);
   // The range the current zoom was fitted to; a reload only re-fits when the
@@ -2646,9 +2649,12 @@ export default function Timeline({
 
   /// Backward steps inside the detail viewer: only a run of them closes it.
   /// Not counted while the picture is zoomed (the wheel zooms it), nor over
-  /// something that scrolls by itself (a document, a text field).
+  /// something that scrolls by itself (a text field), and never for mails,
+  /// documents and diary entries: there the wheel is for reading, and going
+  /// on at the end of the text must not close it.
   function handleViewerWheel(ev: ReactWheelEvent<HTMLElement>) {
     if (!wheelViewer || freed) return;
+    if (viewerItem && ["email", "document", "diary"].includes(viewerItem.file_type)) return;
     const now = performance.now();
     if (now < wheelNavLockUntilRef.current) return;
     const acc = wheelBackRef.current;
@@ -2898,7 +2904,9 @@ export default function Timeline({
       // mouse event still reaches here while the viewer covers it. That's
       // what lets Escape/closing the viewer step back onto the same pile
       // instead of landing on the plain timeline underneath it.
-      if (viewerOpenRef.current) return;
+      // Neither right after it has closed: the leave event for being
+      // covered by the viewer can arrive that late.
+      if (viewerOpenRef.current || performance.now() - viewerClosedAtRef.current < VIEWER_CLOSED_GRACE_MS) return;
       if (openFanRef.current?.key === keyToClose) {
         setOpenFan(null);
         fanEnteredRef.current = false;
@@ -3700,13 +3708,13 @@ export default function Timeline({
     })();
 
     try {
-      await invoke("remove_item", { id: item.id });
+      const kept = await invoke<boolean>("remove_item", { id: item.id });
       setItems((prev) => prev.filter((i) => i.id !== item.id));
       if (viewerItem?.id === item.id) {
         if (successor) openViewer(successor, viewerNavFilter, viewerNavScope);
         else closeViewer();
       }
-      onToast?.(t(deleteFilesOnRemove ? "viewer.removedDeletedToast" : "timeline.removedUndoHint"));
+      onToast?.(t(kept ? "trash.notDeletable" : deleteFilesOnRemove ? "viewer.removedDeletedToast" : "timeline.removedUndoHint"));
     } catch {
       // not fatal — item just stays visible
     }
@@ -4068,6 +4076,7 @@ export default function Timeline({
   function closeViewer() {
     flushNote();
     setDateEditing(false);
+    if (viewerOpenRef.current) viewerClosedAtRef.current = performance.now();
     viewerOpenRef.current = false;
     viewerStartRef.current = null;
     setViewerItem(null);

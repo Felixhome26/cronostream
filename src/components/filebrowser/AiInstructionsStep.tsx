@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { invoke } from "../../busy";
-import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeText as writeClipboardText } from "@tauri-apps/plugin-clipboard-manager";
 import { t } from "../../i18n";
 import { useProgress } from "../../ProgressContext";
@@ -49,19 +48,13 @@ export default function AiInstructionsStep({ selectedIds, onCopied, onCopyFailed
 
   async function saveToFile() {
     const extraInstructions = extraText.trim() ? extraText.trim() : null;
-    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-    const destPath = await saveDialog({
-      defaultPath: `cronostream-ki-metadaten-export_${stamp}.txt`,
-      filters: [{ name: "Text", extensions: ["txt"] }],
-    });
-    if (!destPath) return;
-
     setBusy(true);
     const operationId = crypto.randomUUID();
     startOperation({ id: operationId, label: t("browser.aiMetadata.instructionsTitle"), total: selectedIds.length });
     try {
-      await invoke<number>("export_ai_metadata", { ids: selectedIds, destPath, extraInstructions, operationId });
-      onCopied(selectedIds, true);
+      // The save dialog is opened by the backend (see `export_ai_metadata`).
+      const saved = await invoke<boolean>("export_ai_metadata", { ids: selectedIds, extraInstructions, operationId });
+      if (saved) onCopied(selectedIds, true);
     } catch {
       onCopyFailed();
     } finally {

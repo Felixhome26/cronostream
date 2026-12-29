@@ -3,6 +3,7 @@ mod adpcm_wav;
 mod archive_check;
 mod action_log_commands;
 mod ai_metadata;
+mod app_cache;
 mod app_settings;
 mod backup;
 mod browse_commands;
@@ -32,8 +33,11 @@ pub mod email;
 pub mod exif_date;
 pub mod filename_date;
 mod ffmpeg_tool;
+mod folder_layout;
+mod folder_tidy;
 mod former_name;
 mod fsbrowse;
+mod html_limits;
 mod i18n;
 mod i18n_messages;
 mod items;
@@ -43,6 +47,12 @@ mod media_server;
 mod playback_compat;
 #[cfg(any(windows, target_os = "macos"))]
 mod native_thumb;
+mod local_time;
+mod os_error;
+mod search_text;
+mod system_files;
+#[cfg(any(windows, test))]
+mod video_rotation;
 pub mod pdf_preview;
 mod desktop_integration;
 mod pending_drops;
@@ -64,6 +74,7 @@ mod safe_io;
 mod schema;
 mod search_history;
 mod settings;
+mod sidecar_db;
 mod similar_images;
 mod state;
 mod text_page;
@@ -151,7 +162,7 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         .tooltip(i18n::tr(DROPZONE_TITLE))
         .on_menu_event(|app, event| match event.id().as_ref() {
             TRAY_OPEN => open_circle_from_tray(app),
-            TRAY_QUIT => app.exit(0),
+            TRAY_QUIT => quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -224,7 +235,7 @@ mod linux_tray {
                 .into(),
                 StandardItem {
                     label: i18n::tr("Beenden").into(),
-                    activate: Box::new(|tray: &mut Self| tray.app.exit(0)),
+                    activate: Box::new(|tray: &mut Self| crate::quit(&tray.app)),
                     ..Default::default()
                 }
                 .into(),
@@ -453,6 +464,51 @@ fn show_dropzone_circle(app: &tauri::AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Set while the main window holds text or a recording that is saved nowhere
+/// (`UnsavedWork.tsx`): closing it then asks first.
+static UNSAVED_WORK: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command(async)]
+fn set_unsaved_work(window: tauri::WebviewWindow, unsaved: bool) {
+    if window.label() == MAIN_LABEL {
+        UNSAVED_WORK.store(unsaved, Ordering::SeqCst);
+    }
+}
+
+/// The answer to the question asked by `ask_about_unsaved_work`.
+#[tauri::command(async)]
+fn close_despite_unsaved_work(app: tauri::AppHandle) {
+    UNSAVED_WORK.store(false, Ordering::SeqCst);
+    if QUIT_REQUESTED.swap(false, Ordering::SeqCst) {
+        app.exit(0);
+    } else if let Some(window) = app.get_webview_window(MAIN_LABEL) {
+        let _ = window.close();
+    }
+}
+
+/// Whether the main window has to be asked before it goes; asks it if so.
+fn ask_about_unsaved_work(app: &tauri::AppHandle) -> bool {
+    let Some(window) = app.get_webview_window(MAIN_LABEL) else { return false };
+    if !UNSAVED_WORK.load(Ordering::SeqCst) {
+        return false;
+    }
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    window.emit("close-with-unsaved-work", ()).is_ok()
+}
+
+/// Whether the question pending in the main window came from "Beenden".
+static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// "Beenden" in the tray menu.
+fn quit(app: &tauri::AppHandle) {
+    let asked = ask_about_unsaved_work(app);
+    QUIT_REQUESTED.store(asked, Ordering::SeqCst);
+    if !asked {
+        app.exit(0);
+    }
+}
+
 /// Opens the main window, creating it if this process was started for the
 /// drop box alone or the window has been closed since.
 fn show_main_window(app: &tauri::AppHandle) -> tauri::Result<()> {
@@ -614,20 +670,26 @@ pub fn run() {
         configure_display_backend();
     }
     former_name::adopt_app_folders();
+    app_cache::leave_program_folder();
 
     tauri::Builder::default()
         // Has to be the first plugin. One process serves both windows: the
         // change event that keeps the drop box and the main window's waiting
         // list in step doesn't cross processes.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            let _ = if argv.iter().any(|arg| arg == DROPZONE_ARG) {
-                show_dropzone_circle(app)
-            } else {
-                show_main_window(app)
-            };
-            if argv.iter().any(|arg| arg == uninstall::UNINSTALL_ARG) {
-                uninstall::request(app);
-            }
+            // On a thread of its own: this runs inside a window message on
+            // Windows, where building a window can deadlock.
+            let app = app.clone();
+            std::thread::spawn(move || {
+                let _ = if argv.iter().any(|arg| arg == DROPZONE_ARG) {
+                    show_dropzone_circle(&app)
+                } else {
+                    show_main_window(&app)
+                };
+                if argv.iter().any(|arg| arg == uninstall::UNINSTALL_ARG) {
+                    uninstall::request(&app);
+                }
+            });
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -661,11 +723,15 @@ pub fn run() {
                 app.manage(pending_drops::PendingDropsHandle(std::sync::Mutex::new(drops_conn))),
                 "PendingDropsHandle was already managed"
             );
+            pending_drops::recover_dropped_files(app.handle());
             watch_folder::start(app.handle().clone());
             {
                 // Off the startup path: it lists a folder and may delete some.
                 let app = app.handle().clone();
-                std::thread::spawn(move || pending_drops::sweep_dropped_files(&app));
+                std::thread::spawn(move || {
+                    pending_drops::sweep_dropped_files(&app);
+                    timeline_commands::clear_attachments(&app);
+                });
             }
 
             let disk_search_index_conn = disk_search_index::open(&cache_dir)?;
@@ -722,7 +788,11 @@ pub fn run() {
                     // instant.
                     api.prevent_close();
                     close_dropzone(app);
+                } else if ask_about_unsaved_work(app) {
+                    QUIT_REQUESTED.store(false, Ordering::SeqCst);
+                    api.prevent_close();
                 } else {
+                    UNSAVED_WORK.store(false, Ordering::SeqCst);
                     let dropzone_open = app
                         .get_webview_window(DROPZONE_LABEL)
                         .is_some_and(|dropzone| dropzone.is_visible().unwrap_or(false));
@@ -753,9 +823,16 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             #[cfg(target_os = "linux")]
             linux_drag::start_file_drag,
+            set_unsaved_work,
+            close_despite_unsaved_work,
+            copy_task::copy_task_outcome,
+            project::stream_name_in,
             commands::list_recent_projects,
             relocation::check_project_relocation,
             archive_check::check_archive,
+            folder_tidy::get_folder_layout,
+            folder_tidy::preview_folder_tidy,
+            folder_tidy::tidy_folders,
             archive_check::regenerate_thumbnails,
             archive_check::regenerate_item_thumbnail,
             archive_check::fill_text_document_previews,
@@ -858,10 +935,9 @@ pub fn run() {
             file_ops_commands::restore_project_items,
             file_ops_commands::delete_item_files_only,
             file_ops_commands::purge_items_and_log,
-            file_ops_commands::copy_project_items_to_folder,
             file_ops_commands::find_replacement_matches,
             file_ops_commands::replace_project_items,
-            file_ops_commands::write_text_file,
+            file_ops_commands::save_path_list,
             file_ops_commands::add_note_to_items,
             file_ops_commands::rotate_items,
             transfer_commands::list_transfer_targets,
@@ -884,14 +960,12 @@ pub fn run() {
             privacy::privacy_reset_password,
             privacy::privacy_disable,
             privacy::privacy_is_hidden,
-            print_export::list_print_candidates,
             print_export::set_print_selection,
             print_export::get_print_export_target,
             print_export::clear_print_export_history,
             print_export::run_print_export,
             ai_metadata::export_ai_metadata,
             ai_metadata::build_ai_metadata_export_text,
-            ai_metadata::parse_ai_metadata_import,
             ai_metadata::parse_ai_metadata_text,
             ai_metadata::apply_ai_metadata_suggestions,
             media_server::get_media_server_info,
@@ -916,13 +990,14 @@ pub fn run() {
             pending_drops::add_pending_drops_to_project,
             pending_drops::list_other_projects,
             pending_drops::list_pending_drops,
+            pending_drops::take_waiting_list_lost,
             pending_drops::remove_pending_drop,
             pending_drops::remove_pending_drops,
             watch_folder::get_watch_folder,
             watch_folder::set_watch_folder,
             disk_search::search_disk,
             disk_search::cancel_disk_search,
-            disk_search::has_disk_search_index,
+            disk_search::disk_search_indexed_at,
             duplicate_hash::check_already_in_project,
             duplicate_hash::scan_project_for_duplicates,
         ])
@@ -956,6 +1031,7 @@ pub fn run() {
                 let app = app_handle.clone();
                 std::thread::spawn(move || {
                     shut_down(&app);
+                    timeline_commands::clear_attachments(&app);
                     EXIT_CLEANUP_DONE.store(true, Ordering::SeqCst);
                     app.exit(0);
                 });

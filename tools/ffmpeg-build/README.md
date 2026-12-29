@@ -36,10 +36,11 @@ Every zip contains `ffmpeg`, `ffprobe`, `licenses/` and `SOURCES.txt`
 ## Releasing
 
 1. Adjust `versions.env` if needed.
-2. Push a tag `ffmpeg-<ffmpeg version>-<build number>`, e.g. `ffmpeg-n8.1.3-1`.
+2. Push a tag `ffmpeg-<ffmpeg version>-<build number>`, e.g. `ffmpeg-n8.1.4-1`.
 3. The workflow builds Windows x86_64, macOS arm64 and macOS x86_64 plus the
    source archive and publishes them as a release of this repository.
-4. Set the same tag as `FFMPEG_RELEASE` in `scripts/fetch-ffmpeg.mjs`.
+4. Set the same tag as `FFMPEG_RELEASE` in `scripts/fetch-ffmpeg.mjs`, and the
+   checksum of each zip as `SHA256` there.
 
 ## Linux
 

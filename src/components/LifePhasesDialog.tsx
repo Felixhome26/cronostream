@@ -16,6 +16,7 @@ import ToggleSwitch from "./filebrowser/ToggleSwitch";
 import PhaseColorPopup from "./PhaseColorPopup";
 import { ChevronIcon, DragHandleIcon, TrashIcon, VisibilityEye } from "./PhaseIcons";
 import SegmentedDateTimeInput from "./SegmentedDateTimeInput";
+import { isRealDate } from "../utils/dateFields";
 
 interface Props {
   groups: PhaseGroupView[];
@@ -463,7 +464,15 @@ function GroupHeader({
   const [name, setName] = useState(group.name);
   useEffect(() => setName(group.name), [group.name]);
 
+  // Esc leaves the field too, and leaving it saves: this tells the two apart.
+  const abandoned = useRef(false);
+
   async function commitName() {
+    if (abandoned.current) {
+      abandoned.current = false;
+      setName(group.name);
+      return;
+    }
     const trimmed = name.trim();
     if (!trimmed || trimmed === group.name) {
       setName(group.name);
@@ -518,7 +527,7 @@ function GroupHeader({
           if (ev.key === "Enter") ev.currentTarget.blur();
           if (ev.key === "Escape") {
             ev.stopPropagation();
-            setName(group.name);
+            abandoned.current = true;
             ev.currentTarget.blur();
           }
         }}
@@ -547,7 +556,7 @@ function NewPhaseRow({ conflict, onCreate, onCancel }: NewPhaseRowProps) {
 
   // Saved as soon as both dates are in; an empty one ("") keeps waiting.
   function tryCreate(start: string, end: string) {
-    if (start && end) void onCreate(title, start, end);
+    if (isRealDate(start) && isRealDate(end)) void onCreate(title, start, end);
   }
 
   return (
@@ -612,6 +621,8 @@ function PhaseRow({ phase, palette, autoFocusTitle, conflict, onSave, onEye, onR
   const [startDate, setStartDate] = useState(phase.startDate);
   const [endDate, setEndDate] = useState(phase.endDate);
   const [colorOpen, setColorOpen] = useState(false);
+  // As in `GroupHeader`: Esc leaves the field without saving.
+  const abandoned = useRef(false);
 
   // The stored values win again after every save and reload — and after a
   // refusal, whose draft is put back by `save` below.
@@ -681,12 +692,17 @@ function PhaseRow({ phase, palette, autoFocusTitle, conflict, onSave, onEye, onR
           aria-label={t("phases.phaseTitle")}
           onFocus={(ev) => ev.target.select()}
           onChange={(ev) => setTitle(ev.target.value)}
-          onBlur={() => void save({ title })}
+          onBlur={() => {
+            if (abandoned.current) {
+              abandoned.current = false;
+              setTitle(phase.title);
+            } else void save({ title });
+          }}
           onKeyDown={(ev) => {
             if (ev.key === "Enter") ev.currentTarget.blur();
             if (ev.key === "Escape") {
               ev.stopPropagation();
-              setTitle(phase.title);
+              abandoned.current = true;
               ev.currentTarget.blur();
             }
           }}

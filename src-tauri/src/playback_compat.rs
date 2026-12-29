@@ -26,10 +26,6 @@ use crate::media_server::MediaServerHandle;
 const CONVERT_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const CACHE_LIMIT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
-fn cache_dir() -> Option<PathBuf> {
-    dirs::cache_dir().map(|dir| dir.join("cronostream").join("playback"))
-}
-
 /// Where the converted copy of `source` lives (whether or not it exists
 /// yet). `.weba`/`.webm` so `mime_for` gives the player the right type.
 pub fn cached_path(source: &Path, video: bool) -> Option<PathBuf> {
@@ -38,7 +34,7 @@ pub fn cached_path(source: &Path, video: bool) -> Option<PathBuf> {
     let mut hasher = DefaultHasher::new();
     (source, meta.len(), modified).hash(&mut hasher);
     let ext = if video { "webm" } else { "weba" };
-    Some(cache_dir()?.join(format!("{:016x}.{ext}", hasher.finish())))
+    Some(crate::app_cache::playback_dir()?.join(format!("{:016x}.{ext}", hasher.finish())))
 }
 
 /// One lock per copy, so two requests for the same file (the viewer and a
@@ -53,7 +49,7 @@ fn lock_for(dest: &Path) -> Arc<Mutex<()>> {
 fn convert(source: &Path, dest: &Path, video: bool) -> Result<(), String> {
     let part = dest.with_extension("part");
     let mut command = crate::ffmpeg_tool::command("ffmpeg");
-    command.arg("-y").arg("-i").arg(source);
+    command.arg("-y").args(crate::ffmpeg_tool::LOCAL_FILES_ONLY).arg("-i").arg(source);
     if video {
         command.args([
             "-map", "0:v:0", "-map", "0:a:0?",
@@ -77,9 +73,21 @@ fn convert(source: &Path, dest: &Path, video: bool) -> Result<(), String> {
         Err(e) => crate::trf!("ffmpeg ist fehlgeschlagen: {e}", e = e),
         Ok(o) => {
             let stderr = String::from_utf8_lossy(&o.stderr);
+            if lacks_hevc(&stderr) {
+                return Err(crate::i18n::tr("Dieses Video lässt sich hier nicht wiedergeben. Handyvideos im Format HEVC (H.265) brauchen unter Windows die „HEVC-Videoerweiterungen“ aus dem Microsoft Store. Die Datei selbst ist unverändert im Stream.").to_string());
+            }
             let last = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string();
             crate::trf!("Umwandeln für die Wiedergabe fehlgeschlagen: {e}", e = last)
         }
+    })
+}
+
+/// Whether ffmpeg gave up because it has no HEVC decoder. The one bundled on
+/// Windows deliberately has none; there the system's own is needed.
+fn lacks_hevc(stderr: &str) -> bool {
+    stderr.lines().any(|line| {
+        let line = line.to_ascii_lowercase();
+        line.contains("hevc") && (line.contains("no decoder found") || (line.contains("decoder") && line.contains("not found")))
     })
 }
 
@@ -125,4 +133,17 @@ pub fn prepare_playback_copy(handle: tauri::State<MediaServerHandle>, path: Stri
     convert(&source, &dest, video)?;
     prune(dir, &dest);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_hevc_decoder_is_told_apart_from_other_failures() {
+        assert!(lacks_hevc("[vist#0:0/hevc @ 0x1] Decoding requested, but no decoder found for: hevc\nError opening output files"));
+        assert!(lacks_hevc("Decoder (codec hevc) not found for input stream #0:0"));
+        assert!(!lacks_hevc("Stream #0:0: Video: hevc (Main)\nConversion failed!"));
+        assert!(!lacks_hevc("Decoder (codec h264) not found for input stream #0:0"));
+    }
 }

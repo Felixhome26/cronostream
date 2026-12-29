@@ -17,7 +17,7 @@ use std::path::Path;
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
-use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDateTime, TimeZone};
+use chrono::{DateTime, Datelike, FixedOffset, NaiveDateTime, TimeZone};
 
 use crate::fsbrowse::FileKind;
 
@@ -86,7 +86,7 @@ fn plausible(dt: DateTime<FixedOffset>) -> Option<DateTime<FixedOffset>> {
 
 /// A wall-clock time without zone, read as this computer's local time.
 fn local(naive: NaiveDateTime) -> Option<DateTime<FixedOffset>> {
-    Local.from_local_datetime(&naive).earliest().map(|dt| dt.fixed_offset())
+    crate::local_time::from_local(naive)
 }
 
 // ---- video and audio ---------------------------------------------------------
@@ -130,6 +130,7 @@ pub fn read_video(path: &Path) -> ContainerDates {
 fn from_container(path: &Path) -> Option<ContainerDates> {
     let mut command = crate::ffmpeg_tool::command("ffprobe");
     command
+        .args(crate::ffmpeg_tool::LOCAL_FILES_ONLY)
         .args([
             "-v",
             "error",

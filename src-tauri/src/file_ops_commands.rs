@@ -76,7 +76,7 @@ fn local_year(timestamp: &str) -> Option<i32> {
     use chrono::Datelike;
     chrono::DateTime::parse_from_rfc3339(timestamp)
         .ok()
-        .map(|parsed| parsed.with_timezone(&chrono::Local).year())
+        .map(|parsed| crate::local_time::to_local(&parsed).year())
 }
 
 /// The item's local calendar day, as `YYYY-MM-DD` — what the free Von/Bis
@@ -85,7 +85,7 @@ fn local_year(timestamp: &str) -> Option<i32> {
 fn local_day(timestamp: &str) -> Option<String> {
     chrono::DateTime::parse_from_rfc3339(timestamp)
         .ok()
-        .map(|parsed| parsed.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
+        .map(|parsed| crate::local_time::to_local(&parsed).format("%Y-%m-%d").to_string())
 }
 
 /// Reads every item on the requested side of `removed_at`, newest-first is
@@ -139,7 +139,7 @@ fn read_entries(conn: &Connection, trashed: bool) -> Result<Vec<ProjectFileEntry
 /// active) would otherwise carry it across the IPC boundary for nothing.
 fn ids_matching_text(conn: &Connection, trashed: bool, query: &str) -> Result<std::collections::HashSet<String>, String> {
     let presence = if trashed { "removed_at IS NOT NULL" } else { LIVE_ITEMS };
-    let needle = query.to_lowercase();
+    let needle = crate::search_text::fold(query);
 
     let mut stmt = conn
         .prepare(&format!(
@@ -161,9 +161,9 @@ fn ids_matching_text(conn: &Connection, trashed: bool, query: &str) -> Result<st
     let mut ids = std::collections::HashSet::new();
     for row in rows {
         let (id, name, original_filename, extracted_text) = row.map_err(|e| e.to_string())?;
-        let matches = name.to_lowercase().contains(&needle)
-            || original_filename.to_lowercase().contains(&needle)
-            || extracted_text.is_some_and(|text| text.to_lowercase().contains(&needle));
+        let matches = crate::search_text::fold(&name).contains(&needle)
+            || crate::search_text::fold(&original_filename).contains(&needle)
+            || extracted_text.is_some_and(|text| crate::search_text::fold(&text).contains(&needle));
         if matches {
             ids.insert(id);
         }
@@ -290,98 +290,24 @@ pub fn list_project_files(
         .collect())
 }
 
-/// Appends " (2)", " (3)", … to `base` until `dir/base.ext` doesn't exist
-/// yet — the same collision handling a filesystem copy-paste gives you,
-/// so two files that happen to share a name in the project don't clobber
-/// each other in the destination folder.
-fn unique_dest_path(dir: &std::path::Path, base: &str, ext: &str) -> std::path::PathBuf {
-    let candidate = dir.join(if ext.is_empty() { base.to_string() } else { format!("{base}.{ext}") });
-    if !candidate.exists() {
-        return candidate;
-    }
-    let mut n = 2;
-    loop {
-        let name = if ext.is_empty() { format!("{base} ({n})") } else { format!("{base} ({n}).{ext}") };
-        let candidate = dir.join(name);
-        if !candidate.exists() {
-            return candidate;
-        }
-        n += 1;
-    }
-}
-
-/// "Pfadliste als Textdatei" — writes the given text to a path the user
-/// picked in the save dialog.
+/// "Pfadliste als Textdatei" — asks where to and writes the list there.
+/// The dialog is opened here, so the page can only ever write to a place
+/// the user has just picked. False if they cancelled.
 #[tauri::command]
-pub async fn write_text_file(path: String, content: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || std::fs::write(&path, content).map_err(|e| e.to_string()))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-/// "In Ordner kopieren…" — a plain filesystem copy of the marked files'
-/// in-project copies into any folder the user picks, under their original
-/// filename. Unlike "Kopieren nach…" (which copies into another
-/// stream's own database via `transfer_items`), this doesn't touch any
-/// project at all: no import, no log entry, nothing to undo — it's the
-/// same thing as dragging the files out of the project folder in a file
-/// manager.
-/// `async` + `spawn_blocking`: one `fs::copy` per item, real I/O that must
-/// not sit on the IPC thread for a large selection.
-#[tauri::command]
-pub async fn copy_project_items_to_folder(
-    app: AppHandle,
-    item_ids: Vec<String>,
-    dest_folder: String,
-    operation_id: String,
-) -> Result<usize, String> {
+pub async fn save_path_list(window: tauri::WebviewWindow, content: String) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
     tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppStateHandle>();
-        let dest_dir = std::path::Path::new(&dest_folder);
-        if !dest_dir.is_dir() {
-            return Err(crate::i18n::tr("Zielordner nicht gefunden.").to_string());
-        }
-
-        // Only the path lookup needs the state lock — the copying itself
-        // runs without it, so other commands aren't stalled meanwhile.
-        let rows: Vec<Option<(String, String)>> = {
-            let guard = state.lock().map_err(|e| e.to_string())?;
-            let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
-            item_ids
-                .iter()
-                .map(|item_id| {
-                    current
-                        .conn
-                        .query_row(
-                            "SELECT stored_path, original_filename FROM items WHERE id = ?1",
-                            params![item_id],
-                            |row| Ok((row.get(0)?, row.get(1)?)),
-                        )
-                        .optional()
-                        .map_err(|e| e.to_string())
-                })
-                .collect::<Result<_, _>>()?
-        };
-
-        let total = rows.len();
-        let mut copied = 0usize;
-        for (done, row) in rows.into_iter().enumerate() {
-            let Some((stored_path, original_filename)) = row else { continue };
-            if !std::path::Path::new(&stored_path).is_file() {
-                continue;
-            }
-
-            let name_path = std::path::Path::new(&original_filename);
-            let stem = name_path.file_stem().and_then(|s| s.to_str()).unwrap_or(&original_filename);
-            let ext = name_path.extension().and_then(|s| s.to_str()).unwrap_or("");
-            let dest_path = unique_dest_path(dest_dir, stem, ext);
-
-            crate::safe_io::copy_durably(std::path::Path::new(&stored_path), &dest_path)
-                .map_err(|e| crate::trf!("Konnte „{original_filename}“ nicht kopieren: {e}", original_filename = original_filename, e = e))?;
-            copied += 1;
-            crate::progress::emit_progress(&app, &operation_id, done + 1, total, &original_filename);
-        }
-        Ok(copied)
+        let picked = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_file_name(crate::i18n::tr("Pfadliste.txt"))
+            .add_filter("Text", &["txt"])
+            .blocking_save_file();
+        let Some(picked) = picked else { return Ok(false) };
+        let path = picked.into_path().map_err(|e| e.to_string())?;
+        std::fs::write(&path, content).map_err(|e| crate::trf!("Konnte Datei nicht speichern: {e}", e = e))?;
+        Ok(true)
     })
     .await
     .map_err(|e| crate::trf!("Hintergrund-Aufgabe fehlgeschlagen: {e}", e = e))?
@@ -395,7 +321,11 @@ pub async fn copy_project_items_to_folder(
 /// `async` + `spawn_blocking`, same reasoning as
 /// `timeline_commands::remove_items_by_source_paths`.
 #[tauri::command]
-pub async fn remove_project_items(app: AppHandle, item_ids: Vec<String>, operation_id: String) -> Result<usize, String> {
+pub async fn remove_project_items(
+    app: AppHandle,
+    item_ids: Vec<String>,
+    operation_id: String,
+) -> Result<timeline_commands::Removal, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppStateHandle>();
         let guard = state.lock().map_err(|e| e.to_string())?;
@@ -423,9 +353,11 @@ pub fn add_note_to_items(app: AppHandle, state: State<AppStateHandle>, item_ids:
 
     let guard = state.lock().map_err(|e| e.to_string())?;
     let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
+    let mut entries = Vec::new();
     for item_id in &item_ids {
-        timeline_commands::append_note_term(&current.conn, item_id, trimmed)?;
+        entries.extend(timeline_commands::append_note_term(&current.conn, item_id, trimmed)?);
     }
+    let _ = action_log::record_steps(&current.conn, action_log::ActionType::NoteChange, &entries);
     if crate::privacy::note_hides_item(current, trimmed)? {
         let _ = app.emit(crate::privacy::NOTE_HID_ITEM_EVENT, ());
     }
@@ -435,24 +367,20 @@ pub fn add_note_to_items(app: AppHandle, state: State<AppStateHandle>, item_ids:
 /// "Links/Rechts drehen" for all marked photos at once. Same display-time
 /// transform as `timeline_commands::rotate_item` (only `items.rotation`
 /// changes, the files stay untouched), applied to every id in one go.
-/// Non-image rows are skipped in SQL, so the frontend's "photos only" gate
+/// Non-image rows are skipped here, so the frontend's "photos only" gate
 /// is not the only thing standing between a video and a stored rotation.
 #[tauri::command(async)]
 pub fn rotate_items(state: State<AppStateHandle>, item_ids: Vec<String>, delta: i32) -> Result<usize, String> {
     let guard = state.lock().map_err(|e| e.to_string())?;
     let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
-    let mut changed = 0;
-    for id in &item_ids {
-        changed += current
+    let is_image = |id: &String| {
+        current
             .conn
-            .execute(
-                "UPDATE items SET rotation = (((rotation + ?1) % 360) + 360) % 360
-                 WHERE id = ?2 AND file_type = 'image'",
-                params![delta, id],
-            )
-            .map_err(|e| crate::trf!("Konnte Drehung nicht speichern: {e}", e = e))?;
-    }
-    Ok(changed)
+            .query_row("SELECT 1 FROM items WHERE id = ?1 AND file_type = 'image'", params![id], |_| Ok(()))
+            .is_ok()
+    };
+    let images: Vec<String> = item_ids.into_iter().filter(is_image).collect();
+    Ok(timeline_commands::turn_items(&current.conn, &images, delta)?.len())
 }
 
 /// "Wiederherstellen" — puts Papierkorb files back on the timeline.
@@ -481,6 +409,7 @@ pub fn rotate_items(state: State<AppStateHandle>, item_ids: Vec<String>, delta: 
 #[tauri::command]
 pub async fn restore_project_items(app: AppHandle, item_ids: Vec<String>, operation_id: String) -> Result<usize, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _in_use = crate::copy_task::use_open_stream(&app)?;
     let state = app.state::<AppStateHandle>();
     let total = item_ids.len();
 
@@ -509,7 +438,7 @@ pub async fn restore_project_items(app: AppHandle, item_ids: Vec<String>, operat
         for item_id in &item_ids {
             entry_ids.extend(remove_entry_of(&current.conn, item_id)?);
         }
-        (current.path.clone(), crate::action_log_commands::restore_jobs(&current.conn, &entry_ids)?)
+        (current.path.clone(), crate::action_log_commands::restore_jobs(&current.conn, &current.path, &entry_ids)?)
     };
     let mut prepared = crate::action_log_commands::PreparedRestores::prepare(&project_path, jobs);
 
@@ -552,6 +481,9 @@ pub async fn restore_project_items(app: AppHandle, item_ids: Vec<String>, operat
                     .map_err(|e| e.to_string())?;
                 let Some(stored_path) = stored_path else { continue };
                 if !std::path::Path::new(&stored_path).is_file() {
+                    if crate::diary::revive_entry(conn, &current.path, item_id)?.is_some() {
+                        restored += 1;
+                    }
                     continue;
                 }
                 let changed = conn
@@ -614,6 +546,13 @@ pub async fn delete_item_files_only(app: AppHandle, item_ids: Vec<String>, opera
                 .optional()
                 .map_err(|e| e.to_string())?;
             let Some((stored_path, thumbnail_path)) = row else { continue };
+            // Not counted: the frontend says how many could not be deleted.
+            if !std::iter::once(&stored_path)
+                .chain(&thumbnail_path)
+                .all(|file| crate::project_files::can_remove(&current.path, std::path::Path::new(file)))
+            {
+                continue;
+            }
 
             // Inside the project folder only (`project_files` refuses anything
             // else), and only once the bookkeeping below has committed.
@@ -669,7 +608,7 @@ pub async fn purge_items_and_log(app: AppHandle, item_ids: Vec<String>, operatio
         let mut purged = 0usize;
         let mut deletions = PendingDeletions::default();
         for (done, item_id) in item_ids.iter().enumerate() {
-            let Some(label) = timeline_commands::purge_item_row(&tx, item_id, &mut deletions) else { continue };
+            let Some(label) = timeline_commands::purge_item_row(&tx, &current.path, item_id, &mut deletions) else { continue };
             // After the row, so a failure to delete the row can't leave the
             // history already erased for a file that is still listed.
             action_log::delete_entries_for_item(&tx, item_id)?;
@@ -812,7 +751,7 @@ pub async fn find_replacement_matches(
                 }
                 let stem = std::path::Path::new(&filename)
                     .file_stem()
-                    .map(|s| s.to_string_lossy().to_lowercase())
+                    .map(|s| crate::search_text::fold(&s.to_string_lossy()))
                     .unwrap_or_default();
                 if stem.is_empty() {
                     continue;
@@ -839,13 +778,13 @@ pub async fn find_replacement_matches(
             }
             let path = entry.path();
             let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_string()) else { continue };
-            if name.starts_with('.') {
+            if crate::system_files::is_internal_name(&name) {
                 continue;
             }
             folder_files += 1;
 
             let kind = crate::items::kind_str(crate::fsbrowse::classify(path));
-            let cand_stem = path.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let cand_stem = path.file_stem().map(|s| crate::search_text::fold(&s.to_string_lossy())).unwrap_or_default();
             let size = entry.metadata().ok().map(|m| m.len());
 
             let mut best_len = 0usize;
@@ -946,10 +885,12 @@ pub async fn replace_project_items(
     operation_id: String,
 ) -> Result<ReplaceOutcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _in_use = crate::copy_task::use_open_stream(&app)?;
         let state = app.state::<AppStateHandle>();
-        let project_path = {
+        let (project_path, layout) = {
             let guard = state.lock().map_err(|e| e.to_string())?;
-            guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?.path.clone()
+            let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
+            (current.path.clone(), std::sync::Arc::new(crate::folder_layout::Layout::load(&current.conn, &current.path)?))
         };
         let total = replacements.len();
 
@@ -977,7 +918,7 @@ pub async fn replace_project_items(
                     .map_err(|e| e.to_string())?;
                 match row {
                     None => None,
-                    Some(row) => Some((row, crate::items::swap_inputs(conn, &request.item_id)?)),
+                    Some(row) => Some((row, crate::items::swap_inputs(conn, &request.item_id, &layout)?)),
                 }
             };
             let Some(((filename, old_size), inputs)) = inputs else {

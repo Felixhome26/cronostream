@@ -1,6 +1,8 @@
+import { deletionMessage } from "../../utils/deletionMessage";
+import type { Removal } from "../../types";
 import { useState } from "react";
 import { invoke } from "../../busy";
-import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { writeText as writeClipboardText } from "@tauri-apps/plugin-clipboard-manager";
 import { t, tCount, tn } from "../../i18n";
 import { useToast } from "../../ToastContext";
@@ -158,11 +160,16 @@ export default function FileOpsTab({ restrictToIds, autoMarkIds, onSendToAi, onD
                 });
                 if (!confirmed) return;
               }
+              let kept = 0;
               void ctx.run(
-                (operationId) => invoke<number>("remove_project_items", { itemIds, operationId }),
+                async (operationId) => {
+                  const removal = await invoke<Removal>("remove_project_items", { itemIds, operationId });
+                  kept = removal.kept;
+                  return removal.removed;
+                },
                 (removed) =>
                   deleteFilesOnRemove
-                    ? `${t("viewer.removedDeletedToast")} (${removed})`
+                    ? deletionMessage("viewer.removedDeletedToast", removed - kept, removed)
                     : `${t("fileOps.removedToast")} (${removed})`,
                 { label: t("fileOps.removeButton"), total: itemIds.length },
               );
@@ -289,10 +296,10 @@ export default function FileOpsTab({ restrictToIds, autoMarkIds, onSendToAi, onD
   }
 
   async function savePathList(ctx: ProjectFilesActionContext) {
-    const dest = await saveDialog({ defaultPath: "Pfadliste.txt", filters: [{ name: "Text", extensions: ["txt"] }] });
-    if (!dest) return;
     try {
-      await invoke<void>("write_text_file", { path: dest, content: ctx.marked.map((entry) => entry.path).join("\n") + "\n" });
+      // The save dialog is opened by the backend (see `save_path_list`).
+      const saved = await invoke<boolean>("save_path_list", { content: ctx.marked.map((entry) => entry.path).join("\n") + "\n" });
+      if (!saved) return;
       showToast(`${t("fileOps.pathListFileToast")} (${ctx.marked.length})`);
       ctx.clearMarks();
     } catch (err) {
@@ -341,8 +348,9 @@ export default function FileOpsTab({ restrictToIds, autoMarkIds, onSendToAi, onD
     const dest = await openDialog({ directory: true, multiple: false, title: t("fileOps.printExportDialogTitle") });
     if (!dest || Array.isArray(dest)) return;
     await ctx.run(
-      async () => {
+      async (operationId) => {
         const summary = await invoke<PrintExportSummary>("run_print_export", {
+          operationId,
           entries: photos.map((entry) => ({ id: entry.id, base_name: printExportBaseName(entry.resolvedTimestamp) })),
           destFolder: dest,
         });
@@ -379,8 +387,9 @@ export default function FileOpsTab({ restrictToIds, autoMarkIds, onSendToAi, onD
 
   async function runTransfer(ctx: ProjectFilesActionContext, request: PendingTransfer, target: TransferTarget, includeDuplicates: boolean) {
     await ctx.run(
-      async () => {
+      async (operationId) => {
         const result = await invoke<TransferResult>("transfer_items", {
+          operationId,
           targetPath: target.path,
           itemIds: request.items.map((entry) => entry.id),
           moveMode: request.mode === "move",
@@ -395,6 +404,7 @@ export default function FileOpsTab({ restrictToIds, autoMarkIds, onSendToAi, onD
         request.mode === "move"
           ? `${tn(transferred, "fileOps.movedToast")} ${target.name}`
           : `${tn(transferred, "fileOps.copiedToast")} ${target.name}`,
+      { label: `${t(request.mode === "move" ? "fileOps.moveProgress" : "fileOps.copyProgress")} ${target.name}`, total: request.items.length },
     );
   }
 

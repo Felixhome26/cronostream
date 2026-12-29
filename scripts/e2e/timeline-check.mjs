@@ -515,7 +515,7 @@ try {
   writeFileSync(original, Buffer.concat([readFileSync(original), Buffer.from([0])]));
   const secondRun = await runArchiveCheck();
   await shot("archiv-2");
-  const findings = ["Fehlende Vorschaubilder: 1", "Dateien ohne Eintrag (1 B): 1", "Veränderte Inhalte: 1", "Fehlende Dateien: 0"];
+  const findings = ["Fehlende Vorschaubilder: 1", "Dateien ohne Eintrag (1\u00a0B): 1", "Veränderte Inhalte: 1", "Fehlende Dateien: 0"];
   check("Archiv-Check findet Vorschaubild, fremde Datei und Veränderung", findings.every((f) => secondRun?.includes(f)), secondRun?.replace(/\n/g, " | ").slice(0, 300));
 
   await s.exec(`[...document.querySelectorAll(".archive-tab__section .btn")].find((b) => b.innerText.includes("neu erzeugen")).click();`);
@@ -542,8 +542,8 @@ try {
 
   // ---- date inside the file (review screen candidates) ------------------------
 
-  // A phone video carries its recording time inside; the review screen
-  // offers it as an extra choice, the automatic one stays as it was.
+  // A phone video carries its recording time inside; that is the automatic
+  // choice for videos (b7f6a10). Read on its own it is the same date.
   const phoneVideo = join(work, "iphone.mov");
   execFileSync("ffmpeg", [
     "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=10", "-t", "1",
@@ -551,14 +551,12 @@ try {
     "-metadata", "creation_time=2019-06-12T12:30:00Z", "-metadata", "com.apple.quicktime.creationdate=2019-06-12T14:23:01+0200",
     phoneVideo,
   ]);
-  // The fast candidates (marking, drop box, adding) carry no ffprobe run; the
-  // date is read on its own, only where the choice is shown.
   const [info] = await s.invoke("get_date_candidates", { paths: [phoneVideo], operationId: "e2e" });
   const [media] = await s.invoke("get_media_dates", { paths: [phoneVideo] });
   check(
-    "Prüffenster: Aufnahmedatum aus dem Video als zusätzliche Wahl, getrennt gelesen",
-    info && !("media" in info) && info.auto_source !== "meta" && media?.value?.startsWith("2019-06-12T14:23:01+02:00"),
-    `media=${media?.value}, auto=${info?.auto_source}, im schnellen Teil: ${info && "media" in info}`,
+    "Prüffenster: Aufnahmedatum aus dem Video ist die automatische Wahl",
+    info?.auto_source === "meta" && info.auto_value === media?.value && media?.value?.startsWith("2019-06-12T14:23:01+02:00"),
+    `media=${media?.value}, auto=${info?.auto_source}`,
   );
 
   await shot("ende");

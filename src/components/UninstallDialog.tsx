@@ -3,6 +3,7 @@ import { invoke } from "../busy";
 import { t, tn } from "../i18n";
 import type { UninstallPlan, UninstallTarget, UninstallTargetKind } from "../types";
 import { formatBytes } from "./DeleteStreamDialog";
+import { SteadyLabel } from "./ProgressStatus";
 
 /// As in DeleteStreamDialog: the final button stays locked this long.
 const COUNTDOWN_SECONDS = 5;
@@ -261,7 +262,9 @@ export default function UninstallDialog({ onClose }: { onClose: () => void }) {
                 onClick={() => void runUninstall()}
                 disabled={busy || remaining > 0}
               >
-                {remaining > 0 ? `${t("uninstall.confirm")} (${remaining})` : t("uninstall.confirm")}
+                <SteadyLabel widest={`${t("uninstall.confirm")} (${COUNTDOWN_SECONDS})`}>
+                  {remaining > 0 ? `${t("uninstall.confirm")} (${remaining})` : t("uninstall.confirm")}
+                </SteadyLabel>
               </button>
             </div>
           </>

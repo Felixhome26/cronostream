@@ -19,8 +19,8 @@
 ; %APPDATA%\com.felixheck.cronostream and %LOCALAPPDATA%\com.felixheck.cronostream
 ; (WebView2 data included). It also removes a Run value named after the
 ; product, but the drop box's is "CronoStream Ablage". The hooks remove
-; that value, the two extra entries and, along with the checkbox, the
-; folders the template doesn't know of.
+; that value, the two extra entries, the caches and, along with the
+; checkbox, the folders the template doesn't know of.
 ;
 ; The app switches all of these on and off in its settings like the Linux
 ; entries (windows_links.rs): a shortcut switched off waits in the app's
@@ -119,12 +119,20 @@ Var CronoStreamUninstallLink
     ${EndIf}
     Delete "$SMPROGRAMS\CronoStream Ablage.lnk"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "CronoStream Ablage"
+    ; The caches go in any case, the app makes them again (app_cache.rs).
+    SetShellVarContext current
+    RMDir /r "$LOCALAPPDATA\com.felixheck.cronostream\cache"
+    ; Earlier versions kept them in the program folder's default place. Only
+    ; by name, and the folder only if that leaves it empty.
+    Delete "$LOCALAPPDATA\cronostream\preview_cache.sqlite"
+    Delete "$LOCALAPPDATA\cronostream\preview_cache.sqlite-wal"
+    Delete "$LOCALAPPDATA\cronostream\preview_cache.sqlite-shm"
+    RMDir /r "$LOCALAPPDATA\cronostream\playback"
+    RMDir "$LOCALAPPDATA\cronostream"
   ${EndIf}
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1
     SetShellVarContext current
-    ; Preview and playback caches (dirs::cache_dir() is %LOCALAPPDATA%).
-    RMDir /r "$LOCALAPPDATA\cronostream"
     ; Recordings not yet taken into a stream.
     RMDir /r "$TEMP\cronostream-recordings"
     ; Left over under the former name, LifeStream.

@@ -98,13 +98,14 @@ pub fn tr(de: &'static str) -> &'static str {
 /// `format!` for a translated message: `trf!("Konnte {what} nicht lesen: {e}", what = name, e = e)`.
 /// Placeholders are named and filled after the lookup, because the word
 /// order differs between languages and a positional `{}` could not follow.
+/// Errors of the operating system are put into words on the way.
 #[macro_export]
 macro_rules! trf {
     ($de:literal $(, $name:ident = $value:expr)* $(,)?) => {{
         #[allow(unused_mut)]
         let mut message = $crate::i18n::tr($de).to_string();
         $(
-            message = message.replace(concat!("{", stringify!($name), "}"), &($value).to_string());
+            message = message.replace(concat!("{", stringify!($name), "}"), &$crate::os_error::readable(($value).to_string()));
         )*
         message
     }};

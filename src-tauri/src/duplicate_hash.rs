@@ -1,6 +1,9 @@
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rusqlite::{params, Connection, OptionalExtension, ToSql};
 use serde::Serialize;
@@ -48,10 +51,19 @@ pub(crate) fn quick_hash(path: &Path) -> std::io::Result<u64> {
 /// "sicher". Streamed in 64KB chunks so a large video doesn't need to be
 /// read into memory at once.
 pub(crate) fn blake3_hash(path: &Path) -> std::io::Result<String> {
+    blake3_hash_until(path, &AtomicBool::new(false))
+}
+
+/// `blake3_hash` that gives up as soon as `cancel` is set: a long video takes
+/// minutes to read.
+fn blake3_hash_until(path: &Path, cancel: &AtomicBool) -> std::io::Result<String> {
     let mut file = std::fs::File::open(path)?;
     let mut hasher = blake3::Hasher::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
         let n = file.read(&mut buf)?;
         if n == 0 {
             break;
@@ -95,166 +107,132 @@ pub(crate) fn store_quick_hash(conn: &Connection, item_id: &str, hash: u64) {
     );
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
-pub struct DiskSearchDuplicate {
-    pub existing_item_id: String,
-    pub existing_display_name: String,
-    pub existing_thumbnail_path: Option<String>,
-    pub existing_resolved_timestamp: String,
-    /// Whether the match was confirmed by a real content hash (the "sicher"
-    /// tier) rather than just size + `quick_hash` ("schnell"). Lets the
-    /// frontend show the match with the right amount of confidence.
-    pub content_verified: bool,
+/// One file's fingerprints: each read from disk at most once, and only when
+/// a comparison really needs it.
+pub(crate) struct FileHashes {
+    path: PathBuf,
+    quick: OnceCell<Option<u64>>,
+    content: OnceCell<Option<String>>,
 }
 
-/// Checks whether a disk-search hit at `path`/`size` matches a file already
-/// in the project — cheapest signal first, each stage only run for
-/// candidates that passed the previous one:
-/// 1. **Size** — a plain SQL filter, free (already known from the scan).
-/// 2. **`quick_hash`** — bounded read (≤128KB) of both the disk file and
-///    the candidate's in-project copy.
-/// 3. **`blake3` full hash** — only when `verify_content` is true, i.e. the
-///    search's "auch Dateiinhalt vergleichen" toggle is set to "sicher".
-///
-/// Returns the first matching candidate, or `None` if nothing on disk with
-/// the same size is in the project, or none of them actually match.
-#[cfg(test)]
-pub(crate) fn find_duplicate(conn: &Connection, path: &Path, size: u64, verify_content: bool) -> Option<DiskSearchDuplicate> {
-    find_duplicate_with(
-        &|work| {
-            work(conn);
-            Ok(())
-        },
-        path,
-        size,
-        verify_content,
-    )
-}
-
-/// One database step for `find_duplicate_with`: runs the closure with the
-/// connection — in the app under the project lock, just for that step — or
-/// fails when the project is gone.
-pub(crate) type WithDb<'a> = dyn Fn(&mut dyn FnMut(&Connection)) -> Result<(), String> + 'a;
-
-/// The same answer as `find_duplicate`, with the database touched only in
-/// two short steps — the candidates and their cached hashes up front, any
-/// newly computed hashes at the end — and all the reading and hashing of
-/// files in between, with nothing locked. Run under the project lock as a
-/// whole, a disk search over a few thousand hits held that lock for
-/// minutes, and every other command waited behind it.
-pub(crate) fn find_duplicate_with(
-    with_db: &WithDb,
-    path: &Path,
-    size: u64,
-    verify_content: bool,
-) -> Option<DiskSearchDuplicate> {
-    struct Candidate {
-        id: String,
-        stored_path: String,
-        display_name: Option<String>,
-        original_filename: String,
-        thumbnail_path: Option<String>,
-        resolved_timestamp: String,
-        quick_hash: Option<u64>,
-        content_hash: Option<String>,
+impl FileHashes {
+    pub(crate) fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into(), quick: OnceCell::new(), content: OnceCell::new() }
     }
 
-    let mut candidates: Vec<Candidate> = Vec::new();
-    with_db(&mut |conn| {
-        let Ok(mut stmt) = conn.prepare(
-            "SELECT i.id, i.stored_path, i.display_name, i.original_filename, i.thumbnail_path,
-                    i.resolved_timestamp, h.quick_hash, h.blake3_hash
+    fn quick(&self) -> Option<u64> {
+        *self.quick.get_or_init(|| quick_hash(&self.path).ok())
+    }
+
+    fn content(&self, cancel: &AtomicBool) -> Option<&str> {
+        self.content.get_or_init(|| blake3_hash_until(&self.path, cancel).ok()).as_deref()
+    }
+
+    /// Whether two files of the same size hold the same: `quick_hash`
+    /// ("schnell"), with `verify_content` also every byte ("gründlich"). A
+    /// file that cannot be read is never the same as anything.
+    fn same_as(&self, other: &FileHashes, verify_content: bool, cancel: &AtomicBool) -> bool {
+        self.quick().is_some()
+            && self.quick() == other.quick()
+            && (!verify_content || (self.content(cancel).is_some() && self.content(cancel) == other.content(cancel)))
+    }
+}
+
+/// Recognises copies among files handed over one by one; the first of each
+/// content counts as the original. Nothing is read for a file whose size has
+/// not come up before.
+#[derive(Default)]
+pub(crate) struct CopyFinder(HashMap<u64, Vec<Rc<FileHashes>>>);
+
+impl CopyFinder {
+    /// Whether a file of this size has to be read to tell.
+    pub(crate) fn knows_size(&self, size: u64) -> bool {
+        self.0.contains_key(&size)
+    }
+
+    pub(crate) fn is_copy(&mut self, file: &Rc<FileHashes>, size: u64, verify_content: bool, cancel: &AtomicBool) -> bool {
+        let same_size = self.0.entry(size).or_default();
+        if same_size.iter().any(|seen| file.same_as(seen, verify_content, cancel)) {
+            return true;
+        }
+        same_size.push(file.clone());
+        false
+    }
+}
+
+struct StreamFile {
+    id: String,
+    hashes: FileHashes,
+    quick_was_known: bool,
+    content_was_known: bool,
+}
+
+/// The stream's files by size, to tell whether a file on disk is already
+/// among them. Loaded in one query; the comparing itself needs no database,
+/// so nothing is locked while files are read.
+pub(crate) struct StreamMatcher(HashMap<u64, Vec<StreamFile>>);
+
+impl StreamMatcher {
+    pub(crate) fn load(conn: &Connection) -> rusqlite::Result<Self> {
+        let mut stmt = conn.prepare(
+            "SELECT i.id, i.stored_path, i.file_size_bytes, h.quick_hash, h.blake3_hash
              FROM items i LEFT JOIN item_hashes h ON h.item_id = i.id
-             WHERE i.removed_at IS NULL AND i.file_size_bytes = ?1",
-        ) else {
-            return;
-        };
-        let rows = stmt.query_map(params![size as i64], |row| {
-            Ok(Candidate {
+             WHERE i.removed_at IS NULL AND i.file_size_bytes IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let hashes = FileHashes::new(row.get::<_, String>(1)?);
+            let quick: Option<i64> = row.get(3)?;
+            let content: Option<String> = row.get(4)?;
+            let file = StreamFile {
                 id: row.get(0)?,
-                stored_path: row.get(1)?,
-                display_name: row.get(2)?,
-                original_filename: row.get(3)?,
-                thumbnail_path: row.get(4)?,
-                resolved_timestamp: row.get(5)?,
-                quick_hash: row.get::<_, Option<i64>>(6)?.map(|h| h as u64),
-                content_hash: row.get(7)?,
-            })
-        });
-        if let Ok(rows) = rows {
-            candidates = rows.flatten().collect();
-        }
-    })
-    .ok()?;
-
-    if candidates.is_empty() {
-        return None;
-    }
-
-    let source_quick_hash = quick_hash(path).ok()?;
-    let mut new_quick: Vec<(String, u64)> = Vec::new();
-    let mut new_content: Vec<(String, String)> = Vec::new();
-    let mut found = None;
-
-    for candidate in &candidates {
-        let stored_path = Path::new(&candidate.stored_path);
-        let item_hash = match candidate.quick_hash {
-            Some(hash) => hash,
-            None => {
-                let Ok(hash) = quick_hash(stored_path) else { continue };
-                new_quick.push((candidate.id.clone(), hash));
-                hash
-            }
-        };
-        if item_hash != source_quick_hash {
-            continue;
-        }
-
-        let content_verified = if verify_content {
-            let Some(source_content_hash) = blake3_hash(path).ok() else { continue };
-            let item_content_hash = match &candidate.content_hash {
-                Some(hash) => hash.clone(),
-                None => {
-                    let Ok(hash) = blake3_hash(stored_path) else { continue };
-                    new_content.push((candidate.id.clone(), hash.clone()));
-                    hash
-                }
+                quick_was_known: quick.is_some(),
+                content_was_known: content.is_some(),
+                hashes,
             };
-            if source_content_hash != item_content_hash {
-                continue;
+            if let Some(hash) = quick {
+                let _ = file.hashes.quick.set(Some(hash as u64));
             }
-            true
-        } else {
-            false
-        };
-
-        found = Some(DiskSearchDuplicate {
-            existing_item_id: candidate.id.clone(),
-            existing_display_name: candidate.display_name.clone().unwrap_or_else(|| candidate.original_filename.clone()),
-            existing_thumbnail_path: candidate.thumbnail_path.clone(),
-            existing_resolved_timestamp: candidate.resolved_timestamp.clone(),
-            content_verified,
-        });
-        break;
+            if content.is_some() {
+                let _ = file.hashes.content.set(content);
+            }
+            Ok((row.get::<_, i64>(2)? as u64, file))
+        })?;
+        let mut by_size: HashMap<u64, Vec<StreamFile>> = HashMap::new();
+        for (size, file) in rows.flatten() {
+            by_size.entry(size).or_default().push(file);
+        }
+        Ok(Self(by_size))
     }
 
-    // Kept for the next search, as `ensure_item_*_hash` would have — best
-    // effort: a project closed meanwhile simply doesn't get them.
-    if !new_quick.is_empty() || !new_content.is_empty() {
-        let _ = with_db(&mut |conn| {
-            for (id, hash) in &new_quick {
-                store_quick_hash(conn, id, *hash);
+    /// Whether a file of this size has to be read to tell.
+    pub(crate) fn knows_size(&self, size: u64) -> bool {
+        self.0.contains_key(&size)
+    }
+
+    pub(crate) fn contains(&self, file: &FileHashes, size: u64, verify_content: bool, cancel: &AtomicBool) -> bool {
+        self.0
+            .get(&size)
+            .is_some_and(|files| files.iter().any(|f| file.same_as(&f.hashes, verify_content, cancel)))
+    }
+
+    /// Keeps what had to be computed for the next search, as
+    /// `ensure_item_quick_hash` would have.
+    pub(crate) fn store_new_hashes(&self, conn: &Connection) -> rusqlite::Result<()> {
+        let tx = conn.unchecked_transaction()?;
+        for file in self.0.values().flatten() {
+            if let (false, Some(Some(hash))) = (file.quick_was_known, file.hashes.quick.get()) {
+                store_quick_hash(&tx, &file.id, *hash);
             }
-            for (id, hash) in &new_content {
-                let _ = conn.execute(
+            if let (false, Some(Some(hash))) = (file.content_was_known, file.hashes.content.get()) {
+                tx.execute(
                     "INSERT INTO item_hashes (item_id, blake3_hash) VALUES (?1, ?2)
                      ON CONFLICT(item_id) DO UPDATE SET blake3_hash = excluded.blake3_hash",
-                    params![id, hash],
-                );
+                    params![file.id, hash],
+                )?;
             }
-        });
+        }
+        tx.commit()
     }
-    found
 }
 
 /// Checks each of `paths` (files currently shown in the regular folder
@@ -265,9 +243,8 @@ pub(crate) fn find_duplicate_with(
 /// `quick_hash` only): the everyday browsing grid doesn't expose the
 /// gründlich/schnell choice the disk search does, to keep it simple there.
 ///
-/// Doesn't call `find_duplicate` per path (that would mean one `items`
-/// query per path, same size group re-fetched over and over) — instead
-/// loads every live item's size once up front, then only ever does the real
+/// Not one `items` query per path (the same size group re-fetched over and
+/// over) — instead loads every live item's size once up front, then only ever does the real
 /// per-file I/O (`quick_hash` of the browsed file) in parallel, same
 /// reasoning as `scan_project_for_duplicates`'s own split. The project-side
 /// `ensure_item_quick_hash` lookups stay sequential (they need the single
@@ -353,7 +330,7 @@ pub async fn check_already_in_project(app: tauri::AppHandle, paths: Vec<String>)
 }
 
 /// A set of live items that `quick_hash` cannot tell apart — the same
-/// "schnell" confidence `find_duplicate` relies on elsewhere, not a full
+/// "schnell" confidence `StreamMatcher` offers, not a full
 /// content hash. Driven by the Einstellungen "Jetzt Duplikat-Prüfung
 /// durchführen" button and by the "Beim Einfügen auf Duplikate prüfen"
 /// setting's own check, so the frontend can hand the ids straight to
@@ -438,6 +415,7 @@ pub async fn scan_project_for_duplicates(
     operation_id: String,
 ) -> Result<Vec<DuplicateGroup>, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _in_use = crate::copy_task::use_open_stream(&app)?;
         let state = app.state::<crate::state::AppStateHandle>();
 
         // One query, not one `ensure_item_quick_hash` lookup per row: the
@@ -559,6 +537,13 @@ mod tests {
         .unwrap();
     }
 
+    fn in_stream(conn: &Connection, path: &Path, size: u64, verify_content: bool) -> bool {
+        let matcher = StreamMatcher::load(conn).unwrap();
+        let found = matcher.contains(&FileHashes::new(path), size, verify_content, &AtomicBool::new(false));
+        matcher.store_new_hashes(conn).unwrap();
+        found
+    }
+
     #[test]
     fn different_size_is_never_a_duplicate() {
         let dir = scratch();
@@ -570,7 +555,7 @@ mod tests {
         let conn = test_conn();
         insert_item(&conn, "item1", &stored, 100);
 
-        assert!(find_duplicate(&conn, &disk_file, 50, false).is_none());
+        assert!(!in_stream(&conn, &disk_file, 50, false));
         fs::remove_dir_all(&dir).ok();
     }
 
@@ -585,7 +570,7 @@ mod tests {
         let conn = test_conn();
         insert_item(&conn, "item1", &stored, 100);
 
-        assert!(find_duplicate(&conn, &disk_file, 100, false).is_none());
+        assert!(!in_stream(&conn, &disk_file, 100, false));
         fs::remove_dir_all(&dir).ok();
     }
 
@@ -600,9 +585,7 @@ mod tests {
         let conn = test_conn();
         insert_item(&conn, "item1", &stored, 100);
 
-        let dup = find_duplicate(&conn, &disk_file, 100, false).unwrap();
-        assert_eq!(dup.existing_item_id, "item1");
-        assert!(!dup.content_verified);
+        assert!(in_stream(&conn, &disk_file, 100, false));
         fs::remove_dir_all(&dir).ok();
     }
 
@@ -617,8 +600,10 @@ mod tests {
         let conn = test_conn();
         insert_item(&conn, "item1", &stored, 100);
 
-        let dup = find_duplicate(&conn, &disk_file, 100, true).unwrap();
-        assert!(dup.content_verified);
+        assert!(in_stream(&conn, &disk_file, 100, true));
+        let kept: Option<String> =
+            conn.query_row("SELECT blake3_hash FROM item_hashes WHERE item_id = 'item1'", [], |row| row.get(0)).unwrap();
+        assert!(kept.is_some(), "the next thorough search must not read the stream's file again");
         fs::remove_dir_all(&dir).ok();
     }
 
@@ -654,8 +639,8 @@ mod tests {
         let conn = test_conn();
         insert_item(&conn, "item1", &stored, a.len() as u64);
 
-        assert!(find_duplicate(&conn, &disk_file, a.len() as u64, false).is_some());
-        assert!(find_duplicate(&conn, &disk_file, a.len() as u64, true).is_none());
+        assert!(in_stream(&conn, &disk_file, a.len() as u64, false));
+        assert!(!in_stream(&conn, &disk_file, a.len() as u64, true));
         fs::remove_dir_all(&dir).ok();
     }
 
@@ -670,12 +655,47 @@ mod tests {
         let conn = test_conn();
         insert_item(&conn, "item1", &stored, 100);
 
-        assert!(find_duplicate(&conn, &disk_file, 100, false).is_some());
+        assert!(in_stream(&conn, &disk_file, 100, false));
 
         let cached: Option<i64> = conn
             .query_row("SELECT quick_hash FROM item_hashes WHERE item_id = 'item1'", [], |row| row.get(0))
             .unwrap();
         assert!(cached.is_some());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn copies_are_found_and_unique_sizes_are_never_read() {
+        let dir = scratch();
+        let file = |name: &str, content: &[u8]| {
+            fs::write(dir.join(name), content).unwrap();
+            Rc::new(FileHashes::new(dir.join(name)))
+        };
+        let (a, copy, other, alone) = (file("a", b"same"), file("b", b"same"), file("c", b"diff"), file("d", b"longer"));
+        let cancel = AtomicBool::new(false);
+        let mut finder = CopyFinder::default();
+
+        assert!(!finder.is_copy(&a, 4, true, &cancel));
+        assert!(finder.is_copy(&copy, 4, true, &cancel));
+        assert!(!finder.is_copy(&other, 4, true, &cancel));
+        assert!(!finder.is_copy(&alone, 6, true, &cancel));
+        assert!(alone.quick.get().is_none(), "a size of its own needs no reading");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn quick_hash_alone_takes_a_collision_for_a_copy_and_verifying_does_not() {
+        let dir = scratch();
+        let content = |middle: u8| [vec![0xAA; 64 * 1024], vec![middle; 1024], vec![0xBB; 64 * 1024]].concat();
+        fs::write(dir.join("a"), content(1)).unwrap();
+        fs::write(dir.join("b"), content(2)).unwrap();
+        let copies = |verify| {
+            let mut finder = CopyFinder::default();
+            let cancel = AtomicBool::new(false);
+            ["a", "b"].map(|n| finder.is_copy(&Rc::new(FileHashes::new(dir.join(n))), 129 * 1024, verify, &cancel))
+        };
+        assert_eq!(copies(false), [false, true]);
+        assert_eq!(copies(true), [false, false]);
         fs::remove_dir_all(&dir).ok();
     }
 }

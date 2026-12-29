@@ -8,6 +8,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
+use crate::folder_layout::Layout;
 use crate::action_log::{self, ActionType, Conflict, LogEntry};
 use crate::items;
 use crate::settings;
@@ -51,6 +52,7 @@ pub async fn undo_entry(
     cascade: Option<bool>,
 ) -> Result<UndoOutcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _in_use = crate::copy_task::use_open_stream(&app)?;
         let state = app.state::<AppStateHandle>();
         // A negative id is a phase entry (see `phases::public_entry_id`).
         if entry_id < 0 {
@@ -74,6 +76,7 @@ pub async fn undo_action(
     cascade: Option<bool>,
 ) -> Result<UndoOutcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _in_use = crate::copy_task::use_open_stream(&app)?;
         let state = app.state::<AppStateHandle>();
         undo_action_now(&state, action_id, delete_copy, cascade)
     })
@@ -139,7 +142,7 @@ pub(crate) fn undo_with_prepared_restores(
     let (project_path, jobs) = {
         let guard = state.lock().map_err(|e| e.to_string())?;
         let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
-        (current.path.clone(), restore_jobs(&current.conn, entry_ids)?)
+        (current.path.clone(), restore_jobs(&current.conn, &current.path, entry_ids)?)
     };
     let mut prepared = PreparedRestores::prepare(&project_path, jobs);
     let outcome = (|| {
@@ -161,8 +164,9 @@ pub(crate) struct RestoreJob {
 
 /// Which of `entry_ids` will re-import a file, and what each needs — the
 /// same conditions `apply_undo` checks, read under the lock.
-pub(crate) fn restore_jobs(conn: &Connection, entry_ids: &[i64]) -> Result<Vec<RestoreJob>, String> {
+pub(crate) fn restore_jobs(conn: &Connection, project_path: &Path, entry_ids: &[i64]) -> Result<Vec<RestoreJob>, String> {
     let mut jobs = Vec::new();
+    let layout = std::sync::Arc::new(Layout::load(conn, project_path)?);
     for &entry_id in entry_ids {
         let Some(target) = load_target(conn, entry_id)? else { continue };
         if target.reverted {
@@ -183,7 +187,7 @@ pub(crate) fn restore_jobs(conn: &Connection, entry_ids: &[i64]) -> Result<Vec<R
             _ => false,
         };
         if needs_copy {
-            let inputs = items::swap_inputs(conn, &item_id)?;
+            let inputs = items::swap_inputs(conn, &item_id, &layout)?;
             jobs.push(RestoreJob { item_id, source, inputs });
         }
     }
@@ -442,6 +446,15 @@ pub(super) fn apply_undo(
             // löschen" already deleted it, fall back to re-importing from
             // the original source file instead (restore_from_source),
             // rather than reviving a row that points at a file that's gone.
+            //
+            // A copy prepared ahead comes first: it was only made because
+            // the in-project one was gone, and it may lie at that very path.
+            // Taken for the old copy, it would be left in `prepared` and
+            // deleted as unused.
+            if let Some(item) = prepared.take(item_id) {
+                items::update_restored_item_files(conn, item_id, item)?;
+                return Ok(true);
+            }
             let stored_path: Option<String> = conn
                 .query_row("SELECT stored_path FROM items WHERE id = ?1", params![item_id], |row| row.get(0))
                 .optional()
@@ -456,8 +469,7 @@ pub(super) fn apply_undo(
                     )
                     .map_err(|e| crate::trf!("Konnte Datei nicht wiederherstellen: {e}", e = e))?;
                 Ok(changed > 0)
-            } else if let Some(item) = prepared.take(item_id) {
-                items::update_restored_item_files(conn, item_id, item)?;
+            } else if crate::diary::revive_entry(conn, project_path, item_id)?.is_some() {
                 Ok(true)
             } else {
                 restore_from_source(conn, project_path, item_id)
@@ -485,6 +497,26 @@ pub(super) fn apply_undo(
             )
             .map_err(|e| crate::trf!("Konnte Datum nicht wiederherstellen: {e}", e = e))?;
             Ok(true)
+        }
+
+        ActionType::NoteChange => {
+            let Some(item_id) = &target.item_id else { return Ok(false) };
+            timeline_commands::put_note(conn, item_id, target.before_value.as_deref())?;
+            Ok(true)
+        }
+
+        ActionType::Rotate => {
+            let (Some(item_id), Some(before)) = (&target.item_id, target.before_value.as_ref().and_then(|v| v.parse::<i32>().ok())) else {
+                return Ok(false);
+            };
+            conn.execute("UPDATE items SET rotation = ?1 WHERE id = ?2", params![before.rem_euclid(360), item_id])
+                .map_err(|e| crate::trf!("Konnte Drehung nicht speichern: {e}", e = e))?;
+            Ok(true)
+        }
+
+        ActionType::DiaryEdit => {
+            let Some(item_id) = &target.item_id else { return Ok(false) };
+            crate::diary::put_text(conn, project_path, item_id, target.before_value.as_deref().unwrap_or(""))
         }
 
         // "Datei im Stream ersetzen" is undone by re-importing the
@@ -615,28 +647,31 @@ pub(super) fn precheck_plan(conn: &Connection, plan: &[i64]) -> Result<(), Strin
 /// plain "not restorable" (`Ok(false)`), same as any other removal whose
 /// copy can't be brought back.
 pub(super) fn restore_from_source(conn: &Connection, project_path: &Path, item_id: &str) -> Result<bool, String> {
-    let row: Option<(Option<String>, String, String, Option<f64>)> = conn
+    let row: Option<(Option<String>, String, String, Option<f64>, String)> = conn
         .query_row(
-            "SELECT source_path, resolved_timestamp, timestamp_source, video_frame_percent
+            "SELECT source_path, resolved_timestamp, timestamp_source, video_frame_percent, stored_path
              FROM items WHERE id = ?1",
             params![item_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    let Some((source_path, resolved_timestamp, timestamp_source, video_frame_percent)) = row else {
+    let Some((source_path, resolved_timestamp, timestamp_source, video_frame_percent, stored_path)) = row else {
         return Ok(false);
     };
     let Some(source_path) = source_path.filter(|p| Path::new(p).is_file()) else {
         return Ok(false);
     };
 
+    let layout = Layout::load(conn, project_path)?;
     let prepared = items::prepare_item(
         project_path,
         Path::new(&source_path),
         video_frame_percent.unwrap_or_else(|| items::default_video_frame_percent(conn)),
         Some((resolved_timestamp, timestamp_source)),
         items::quick_hash_on_ingest_enabled(conn),
+        &layout,
+        Some(&stored_path),
     )?;
     items::update_restored_item_files(conn, item_id, prepared)?;
 
@@ -673,7 +708,7 @@ pub async fn purge_items(app: AppHandle, item_ids: Vec<String>, operation_id: St
             .iter()
             .enumerate()
             .filter_map(|(done, id)| {
-                let purged = timeline_commands::purge_item_row(&tx, id, &mut deletions);
+                let purged = timeline_commands::purge_item_row(&tx, &current.path, id, &mut deletions);
                 if let Some(label) = &purged {
                     crate::progress::emit_progress(&app, &operation_id, done + 1, total, label);
                 }

@@ -59,7 +59,12 @@ export default function ChangeDateDialog({ entries, thumbnailUrls, onCancel, onS
     );
   }
 
+  // A date that does not exist is marked in its field; nothing is saved
+  // until it is put right, or that one file would quietly keep its old date.
+  const hasInvalid = entries.some((entry) => fromDatetimeLocalValue(drafts[entry.id]) === null);
+
   async function save() {
+    if (hasInvalid) return;
     const timestampEntries: TimestampEntry[] = [];
     for (const entry of entries) {
       const iso = fromDatetimeLocalValue(drafts[entry.id]);
@@ -120,7 +125,7 @@ export default function ChangeDateDialog({ entries, thumbnailUrls, onCancel, onS
               />
               {t("fileOps.offsetUnit")}
             </label>
-            <button className="btn" onClick={applyToAll} disabled={saving}>
+            <button className="btn" onClick={applyToAll} disabled={saving || fromDatetimeLocalValue(bulkValue) === null}>
               {t("fileOps.applyToAll")}
             </button>
             <HelpHint text={t("fileOps.applyToAllHint")} />
@@ -156,7 +161,7 @@ export default function ChangeDateDialog({ entries, thumbnailUrls, onCancel, onS
           <button className="btn" onClick={onCancel} disabled={saving}>
             {t("browser.folderCancel")}
           </button>
-          <button className="btn btn--primary" onClick={() => void save()} disabled={saving}>
+          <button className="btn btn--primary" onClick={() => void save()} disabled={saving || hasInvalid}>
             {t("fileOps.saveDate")}
           </button>
         </div>

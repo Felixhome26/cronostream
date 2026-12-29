@@ -187,13 +187,11 @@ export default function SearchBar({
     onClose();
   }
 
-  const status = rangeInvalid
+  const message = rangeInvalid
     ? t("search.rangeInvalid")
-    : total > 0
-      ? `${activeIndex + 1}/${total}`
-      : searched
-        ? t(dateRangeActive ? "search.noResults" : "search.noResultsNoRange")
-        : "";
+    : total === 0 && searched
+      ? t(dateRangeActive ? "search.noResults" : "search.noResultsNoRange")
+      : "";
 
   return (
     // Escape anywhere inside the bar closes it — the query field, the two
@@ -276,11 +274,14 @@ export default function SearchBar({
           />
         </label>
       </div>
-      <span
-        className={"timeline-search__status" + (rangeInvalid ? " timeline-search__status--warn" : "")}
-      >
-        {status}
-      </span>
+      <span className="timeline-search__status">{total > 0 && !rangeInvalid ? `${activeIndex + 1}/${total}` : ""}</span>
+      {/* Whole sentences hang below the bar: inside it they pushed the search
+          field away from under the typing. */}
+      {message && (
+        <span className={"timeline-search__message" + (rangeInvalid ? " timeline-search__message--warn" : "")} role="status">
+          {message}
+        </span>
+      )}
       <button
         className="icon-btn"
         onClick={() => {
@@ -305,19 +306,19 @@ export default function SearchBar({
       >
         ›
       </button>
-      {total > 0 && (
-        <button
-          type="button"
-          className="btn btn--primary timeline-search__cluster-btn"
-          onClick={() => {
-            recordCurrent.current();
-            onViewResults();
-          }}
-          title={t("search.viewResultsHint")}
-        >
-          {t("search.viewResults")}
-        </button>
-      )}
+      {/* Always there, or the bar would widen under the typing. */}
+      <button
+        type="button"
+        className="btn btn--primary timeline-search__cluster-btn"
+        onClick={() => {
+          recordCurrent.current();
+          onViewResults();
+        }}
+        disabled={total === 0}
+        title={t("search.viewResultsHint")}
+      >
+        {t("search.viewResults")}
+      </button>
       <button className="icon-btn" onClick={closeBar} title={t("search.close")} aria-label={t("search.close")}>
         ✕
       </button>

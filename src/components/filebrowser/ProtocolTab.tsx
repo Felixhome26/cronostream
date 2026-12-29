@@ -3,7 +3,7 @@ import { invoke } from "../../busy";
 import { listen } from "@tauri-apps/api/event";
 import { t, tCount, tn } from "../../i18n";
 import { useProgress } from "../../ProgressContext";
-import { useToast } from "../../ToastContext";
+import { useViewToast } from "../../ToastContext";
 import { useConfirm } from "../../ConfirmContext";
 import { formatDateTime } from "../../utils/datetime";
 import { describePhaseChange, isPhaseAction } from "../../utils/phases";
@@ -16,6 +16,7 @@ import type {
   ActionLogType,
   UndoOutcome,
 } from "../../types";
+import ProgressStatus from "../ProgressStatus";
 
 const ACTION_LOG_PROGRESS_EVENT = "action-log-progress";
 
@@ -66,6 +67,25 @@ function formatValue(value: string | null): string {
   return value;
 }
 
+/// How much of a note or diary text a line of the log shows.
+const TEXT_PREVIEW_LENGTH = 80;
+
+/// One side of a change, as the kind of action reads best.
+function formatSide(type: ActionLogType, value: string | null): string {
+  if (type === "rotate") return `${value ?? 0}°`;
+  if (type !== "note_change" && type !== "diary_edit") return formatValue(value);
+  const text = (value ?? "").replace(/\s+/g, " ").trim();
+  if (text === "") return t("log.value.empty");
+  const letters = [...text];
+  return `„${letters.length > TEXT_PREVIEW_LENGTH ? `${letters.slice(0, TEXT_PREVIEW_LENGTH).join("")}…` : text}“`;
+}
+
+/// "before → after", or nothing for an action that has neither.
+function formatChange(type: ActionLogType, entry: ActionLogEntry): string | null {
+  if (entry.beforeValue == null && entry.afterValue == null) return null;
+  return `${formatSide(type, entry.beforeValue)} → ${formatSide(type, entry.afterValue)}`;
+}
+
 function actionTypeLabel(type: ActionLogType): string {
   return t(`log.type.${type}`);
 }
@@ -77,6 +97,12 @@ function summaryFor(action: ActionLogAction): string {
   const single = action.entryCount === 1 ? action.entries[0] : undefined;
   if (single) {
     switch (action.actionType) {
+      case "note_change":
+      case "rotate":
+      case "diary_edit": {
+        const change = formatChange(action.actionType, single);
+        return change ? `${single.label}: ${change}` : single.label;
+      }
       case "rename":
         return `${formatValue(single.beforeValue)} → ${formatValue(single.afterValue)}`;
       case "date_change":
@@ -107,7 +133,7 @@ export default function ProtocolTab({ onUndone }: { onUndone?: () => void } = {}
   const [expandingId, setExpandingId] = useState<number | null>(null);
   const [progress, setProgress] = useState<ActionLogProgress | null>(null);
   const { startOperation, finishOperation } = useProgress();
-  const showToast = useToast();
+  const showToast = useViewToast();
   const confirm = useConfirm();
   const [hasMore, setHasMore] = useState(false);
   const [rawQuery, setRawQuery] = useState("");
@@ -347,7 +373,15 @@ export default function ProtocolTab({ onUndone }: { onUndone?: () => void } = {}
         itemIds: Array.from(selectedForPurge),
         operationId,
       });
-      setMessage(tn(purged, "log.purgedSuffix"));
+      const kept = selectedForPurge.size - purged;
+      setMessage(
+        [
+          purged > 0 || kept <= 0 ? tn(purged, "log.purgedSuffix") : null,
+          kept > 0 ? `${t("trash.notDeletable")} (${kept})` : null,
+        ]
+          .filter(Boolean)
+          .join(" – "),
+      );
       await reload();
     } catch (err) {
       setMessage(String(err));
@@ -422,9 +456,7 @@ export default function ProtocolTab({ onUndone }: { onUndone?: () => void } = {}
               style={{ width: `${Math.round((progress.done / progress.total) * 100)}%` }}
             />
           </div>
-          <p className="progress-bar__status">
-            {progress.done} / {progress.total}
-          </p>
+          <ProgressStatus text={`${progress.done} / ${progress.total}`} />
         </div>
       )}
 
@@ -512,10 +544,8 @@ export default function ProtocolTab({ onUndone }: { onUndone?: () => void } = {}
                               const change = describePhaseChange(action.actionType, entry.beforeValue, entry.afterValue);
                               return change ? <span className="protocol__entry-change">{change}</span> : null;
                             })()
-                          : entry.beforeValue != null && (
-                              <span className="protocol__entry-change">
-                                {formatValue(entry.beforeValue)} → {formatValue(entry.afterValue)}
-                              </span>
+                          : formatChange(action.actionType, entry) && (
+                              <span className="protocol__entry-change">{formatChange(action.actionType, entry)}</span>
                             )}
                         {entry.reverted && <span className="protocol__reverted">{t("log.alreadyUndone")}</span>}
                         {!entry.reverted && entry.canUndo && (

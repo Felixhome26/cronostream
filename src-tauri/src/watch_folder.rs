@@ -110,7 +110,7 @@ fn list_files(folder: &Path, recursive: bool) -> Result<Vec<(String, u64, i64)>,
     let mut out = Vec::new();
     let walk = walk
         .into_iter()
-        .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'));
+        .filter_entry(|e| !crate::system_files::skip_in_walk(e));
     for (seen, entry) in walk.enumerate() {
         if seen >= MAX_WALK_ENTRIES {
             return Err(());

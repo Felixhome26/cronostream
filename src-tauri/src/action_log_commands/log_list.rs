@@ -80,7 +80,7 @@ pub async fn list_action_log(
     limit: Option<u32>,
     offset: Option<u32>,
 ) -> Result<Vec<ActionView>, String> {
-    let needle = query.map(|q| q.trim().to_lowercase()).filter(|q| !q.is_empty());
+    let needle = query.map(|q| crate::search_text::fold(q.trim())).filter(|q| !q.is_empty());
     let limit = limit.unwrap_or(DEFAULT_PAGE_SIZE);
     let offset = offset.unwrap_or(0);
 
@@ -105,6 +105,7 @@ pub async fn list_action_log(
         let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
         let conn = &current.conn;
         let hidden = crate::privacy::hidden_ids(current, crate::privacy::Surface::Everywhere)?;
+        let texts_hidden = crate::privacy::hidden_ids(current, crate::privacy::Surface::Views)?;
 
         // With a search active, paging over actions would hide matches
         // behind pages of non-matching actions. Scan and page over the
@@ -181,6 +182,7 @@ pub async fn list_action_log(
             if let Some(hidden) = &hidden {
                 rows.retain(|row| !row.item_id.as_ref().is_some_and(|id| hidden.contains(id)));
             }
+            withhold_texts(&action_type, &mut rows, texts_hidden.as_ref());
 
             if needle.is_some() && rows.is_empty() {
                 continue;
@@ -268,6 +270,7 @@ pub async fn list_action_entries(
         if let Some(hidden) = crate::privacy::hidden_ids(current, crate::privacy::Surface::Everywhere)? {
             rows.retain(|row| !row.item_id.as_ref().is_some_and(|id| hidden.contains(id)));
         }
+        withhold_texts(&action_type, &mut rows, crate::privacy::hidden_ids(current, crate::privacy::Surface::Views)?.as_ref());
         (action_type, rows)
     };
 
@@ -300,8 +303,8 @@ pub(super) struct EntryRow {
     id: i64,
     item_id: Option<String>,
     label: String,
-    before_value: Option<String>,
-    after_value: Option<String>,
+    pub(super) before_value: Option<String>,
+    pub(super) after_value: Option<String>,
     reverted: bool,
     /// (removed_at, stored_path, source_path, thumbnail_path) — `None` when
     /// the entry has no item, or the item's row is gone (permanently
@@ -354,12 +357,27 @@ pub(super) fn load_phase_entry_rows(conn: &Connection, action_id: i64, needle: O
         .map_err(|e| e.to_string())?;
     Ok(rows
         .into_iter()
-        .filter(|row| needle.is_none_or(|n| row.label.to_lowercase().contains(n)))
+        .filter(|row| needle.is_none_or(|n| crate::search_text::fold(&row.label).contains(n)))
         .collect())
 }
 
 /// The database half of `load_entries`: every row of `action_id`, with the
 /// `needle` label filter already applied, but no `Path::exists` calls yet.
+/// Takes the wording of notes and diary texts out of the rows of private
+/// files where the private mode hides those files from search and lists but
+/// leaves the Protokoll alone: that such a file changed may be read there,
+/// what is written in it not.
+pub(super) fn withhold_texts(action_type: &str, rows: &mut [EntryRow], hidden: Option<&std::collections::HashSet<String>>) {
+    let Some(hidden) = hidden else { return };
+    if !matches!(ActionType::from_str(action_type), Some(ActionType::NoteChange | ActionType::DiaryEdit)) {
+        return;
+    }
+    for row in rows.iter_mut().filter(|row| row.item_id.as_ref().is_some_and(|id| hidden.contains(id))) {
+        row.before_value = None;
+        row.after_value = None;
+    }
+}
+
 /// How many of an action's entries, and how many of its reverted ones, are
 /// about files the private mode is hiding.
 pub(super) fn hidden_entry_counts(conn: &Connection, action_id: i64, hidden: &std::collections::HashSet<String>) -> Result<(i64, i64), String> {
@@ -413,7 +431,7 @@ pub(super) fn load_entry_rows(
         let (id, item_id, label, before_value, after_value, reverted) = row.map_err(|e| e.to_string())?;
 
         if let Some(needle) = needle {
-            if !label.to_lowercase().contains(needle) {
+            if !crate::search_text::fold(&label).contains(needle) {
                 continue;
             }
         }
@@ -489,7 +507,9 @@ pub(super) fn finish_entry(action_type: &str, row: EntryRow) -> EntryView {
     } else {
         !is_removal
             || row.item_state.as_ref().is_some_and(|(_, stored_path, source_path, _)| {
-                Path::new(stored_path).exists() || source_path.as_deref().is_some_and(|p| Path::new(p).is_file())
+                Path::new(stored_path).exists()
+                    || crate::diary::is_entry_file(Path::new(stored_path))
+                    || source_path.as_deref().is_some_and(|p| Path::new(p).is_file())
             })
     };
     let thumbnail_path = row.item_state.as_ref().and_then(|(_, _, _, thumbnail_path)| thumbnail_path.clone());

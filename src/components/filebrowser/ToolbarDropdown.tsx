@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 interface Props {
   label: string;
@@ -17,6 +17,29 @@ interface Props {
 export default function ToolbarDropdown({ label, disabled, danger, children }: Props) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // Placed by hand against the window: the pane around it cuts off what
+  // sticks out, and in a small window that was the lower half of the menu.
+  useLayoutEffect(() => {
+    if (!open) return;
+    function place() {
+      const menu = menuRef.current;
+      const trigger = rootRef.current?.getBoundingClientRect();
+      if (!menu || !trigger) return;
+      const edge = 8;
+      const below = window.innerHeight - trigger.bottom - 2 * edge;
+      const above = trigger.top - 2 * edge;
+      menu.style.maxHeight = "";
+      const up = menu.offsetHeight > below && above > below;
+      menu.style.maxHeight = `${Math.max(up ? above : below, 80)}px`;
+      menu.style.top = `${up ? trigger.top - menu.offsetHeight - edge / 2 : trigger.bottom + edge / 2}px`;
+      menu.style.left = `${Math.max(edge, Math.min(trigger.left, window.innerWidth - menu.offsetWidth - edge))}px`;
+    }
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -53,7 +76,7 @@ export default function ToolbarDropdown({ label, disabled, danger, children }: P
         </span>
       </button>
       {open && (
-        <div className="toolbar-dropdown__menu" role="menu" onClick={() => setOpen(false)}>
+        <div className="toolbar-dropdown__menu" ref={menuRef} role="menu" onClick={() => setOpen(false)}>
           {children}
         </div>
       )}

@@ -1,0 +1,82 @@
+/* ---------- Small windows ----------
+   Last in the order, so it can adjust any area. Down to the smallest size the
+   window can take (minWidth/minHeight in tauri.conf.json); wider windows are
+   untouched. Checked by scripts/e2e/layout-check.mjs. */
+
+/* The start screen's corner controls get a row of their own above the logo. */
+@media (max-width: 1100px) {
+  .start-screen {
+    padding-top: max(4vh, 4rem);
+  }
+}
+
+/* From the top instead of centred: a centred column that is too tall loses
+   its upper end, out of reach of any scrollbar. */
+@media (max-height: 760px) {
+  .start-screen {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 1000px) {
+  /* Off, the period's fields only take room. */
+  .timeline-search__date-group--inactive {
+    display: none;
+  }
+}
+
+/* Too little left for a readable part; the stream name's tooltip has them. */
+@media (max-width: 900px) {
+  .project-shell__stats {
+    display: none;
+  }
+
+  .project-shell__title {
+    flex-shrink: 1;
+    min-width: 0;
+    max-width: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .project-shell__topbar {
+    gap: 0.5rem;
+    padding-inline: 0.75rem;
+  }
+
+  .project-shell__topbar-trailing,
+  .project-shell__topbar-group {
+    gap: 0.2rem;
+  }
+
+  .project-shell__topbar-group + .project-shell__topbar-group {
+    margin-left: 0.3rem;
+  }
+
+  .project-shell__topbar .icon-btn {
+    width: 2rem;
+    height: 2rem;
+  }
+
+  /* With the period's fields the search bar needs a second row. */
+  .timeline-search {
+    left: 0.6rem;
+    flex-wrap: wrap;
+    border-radius: 1.2rem;
+  }
+
+  .timeline:has(.timeline-search__date-group:not(.timeline-search__date-group--inactive)) {
+    --timeline-below-search: calc(1.75rem + 0.65rem + 6rem);
+  }
+}
+
+/* Every bit of a low window goes to the dialog itself. */
+@media (max-height: 640px) {
+  .record-modal,
+  .phases-modal,
+  .diary-modal,
+  .pending-modal,
+  .review-modal__backdrop {
+    padding: 0.75rem;
+  }
+}

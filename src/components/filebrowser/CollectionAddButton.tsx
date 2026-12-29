@@ -216,6 +216,10 @@ export default function CollectionAddButton({
     }
   }
 
+  // A typed date that does not exist is marked in its field; the file must not
+  // go in under its automatic date instead.
+  const hasInvalid = paths.some((p) => typedDates[p] !== undefined && fromDatetimeLocalValue(typedDates[p]) === null);
+
   function discard(path: string) {
     collection.remove([path]);
     picks.remove(path);
@@ -232,6 +236,7 @@ export default function CollectionAddButton({
   // One spinner for the whole import, including the reloads after it —
   // see `runBusy`.
   function addAll() {
+    if (hasInvalid) return;
     return runBusy(addAllNow);
   }
 
@@ -307,7 +312,7 @@ export default function CollectionAddButton({
                 />
                 <button
                   className="btn"
-                  disabled={busy || (commonDate === null && !firstEntry)}
+                  disabled={busy || (commonDate === null && !firstEntry) || fromDatetimeLocalValue(commonValue) === null}
                   onClick={() => setTypedDates(Object.fromEntries(paths.map((p) => [p, commonValue])))}
                 >
                   {t("fileOps.applyToAll")}
@@ -357,7 +362,7 @@ export default function CollectionAddButton({
               <button className="btn" disabled={busy} onClick={() => setOpen(false)}>
                 {t("browser.folderCancel")}
               </button>
-              <button className="btn btn--primary" disabled={busy} onClick={addAll}>
+              <button className="btn btn--primary" disabled={busy || hasInvalid} onClick={addAll}>
                 {t("browser.collect.confirm")} ({paths.length})
               </button>
             </div>

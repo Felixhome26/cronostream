@@ -39,6 +39,7 @@ struct RegenProgress {
 #[tauri::command]
 pub async fn regenerate_video_thumbnails(app: AppHandle, percent: f64) -> Result<usize, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _in_use = crate::copy_task::use_open_stream(&app)?;
         let state = app.state::<AppStateHandle>();
         let project_path = {
             let guard = state.lock().map_err(|e| e.to_string())?;
@@ -92,10 +93,9 @@ fn regenerate(
     for (id, stored_path, thumbnail_path, label) in videos {
         on_progress(done_count, total, &label);
 
-        // Every video gets a thumbnail at import time (see
-        // `items::prepare_item`) — a video item with none would mean the
-        // invariant broke somewhere else, not something to paper over here
-        // with a freshly invented path.
+        // A video without a thumbnail is one nothing here could decode at
+        // import time (see `items::make_thumbnail`). Its preview is made
+        // from the tile's menu once that has changed.
         let Some(dest) = &thumbnail_path else { continue };
 
         if video_preview::extract_frame(std::path::Path::new(&stored_path), percent, std::path::Path::new(dest))

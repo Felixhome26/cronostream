@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use rusqlite::{params, Connection};
@@ -33,8 +34,53 @@ pub struct PendingDropsHandle(pub Mutex<Connection>);
 pub const CHANGED_EVENT: &str = "pending-drops-changed";
 
 pub fn open(app_config_dir: &Path) -> rusqlite::Result<Connection> {
-    std::fs::create_dir_all(app_config_dir).ok();
-    let conn = Connection::open(app_config_dir.join("pending_drops.sqlite"))?;
+    let opened = crate::sidecar_db::open(&app_config_dir.join("pending_drops.sqlite"), init)?;
+    if opened.was_damaged {
+        LIST_LOST.store(true, Ordering::SeqCst);
+    }
+    LIST_UNREADABLE.store(opened.in_memory, Ordering::SeqCst);
+    Ok(opened.conn)
+}
+
+/// The waiting list was damaged and started afresh in this run (see
+/// `sidecar_db`), and the user has not been told yet.
+static LIST_LOST: AtomicBool = AtomicBool::new(false);
+
+/// The list in use is an empty stand-in for this run; the real one may still
+/// name files the app holds.
+static LIST_UNREADABLE: AtomicBool = AtomicBool::new(false);
+
+/// Whether to tell the user that the waiting list had to be started afresh.
+/// True only once per start.
+#[tauri::command]
+pub fn take_waiting_list_lost() -> bool {
+    LIST_LOST.swap(false, Ordering::SeqCst)
+}
+
+/// After the list was lost: puts the files only the app itself holds (mails
+/// dragged in from a mail program) back on it. Nothing refers to them any
+/// more, so `sweep_dropped_files` would delete them for good.
+pub fn recover_dropped_files(app: &AppHandle) {
+    if !LIST_LOST.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(store) = crate::dropped_files::store_dir(app) else { return };
+    let state = app.state::<PendingDropsHandle>();
+    let Ok(conn) = state.0.lock() else { return };
+    put_back(&conn, &crate::dropped_files::stored_files(&store));
+}
+
+fn put_back(conn: &Connection, files: &[PathBuf]) {
+    let now = chrono::Utc::now().to_rfc3339();
+    for file in files {
+        let _ = conn.execute(
+            "INSERT OR IGNORE INTO pending_drops (path, added_at) VALUES (?1, ?2)",
+            params![file.to_string_lossy(), now],
+        );
+    }
+}
+
+fn init(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
@@ -54,8 +100,7 @@ pub fn open(app_config_dir: &Path) -> rusqlite::Result<Connection> {
              PRIMARY KEY (project_path, path)
          );",
     )?;
-    crate::watch_folder::init_schema(&conn)?;
-    Ok(conn)
+    crate::watch_folder::init_schema(conn)
 }
 
 #[derive(Serialize)]
@@ -91,7 +136,7 @@ fn collect_files_recursive(dir: &Path, out: &mut Vec<String>) -> Result<(), Stri
         .min_depth(1)
         .same_file_system(true)
         .into_iter()
-        .filter_entry(|e| !e.file_name().to_string_lossy().starts_with('.'));
+        .filter_entry(|e| !crate::system_files::skip_in_walk(e));
     for (seen, entry) in walk.enumerate() {
         if seen >= MAX_WALK_ENTRIES {
             return Err(crate::trf!(
@@ -322,6 +367,9 @@ fn discard_unreferenced(app: &AppHandle, conn: &Connection, paths: &[String]) {
 /// list refers to (diary attachments are copied into the stream on saving,
 /// so theirs are no longer needed; or the app ended in between).
 pub fn sweep_dropped_files(app: &AppHandle) {
+    if LIST_UNREADABLE.load(Ordering::SeqCst) {
+        return;
+    }
     let Some(store) = crate::dropped_files::store_dir(app) else { return };
     let referenced = {
         let Some(state) = app.try_state::<PendingDropsHandle>() else { return };
@@ -395,6 +443,24 @@ mod tests {
         found.sort();
         assert_eq!(found.len(), 2, "{found:?}");
         assert!(found[0].ends_with("a.jpg") && found[1].ends_with("b.jpg"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_lost_list_gets_the_stored_mails_back() {
+        let dir = std::env::temp_dir().join(format!("cronostream-drop-{}", uuid::Uuid::new_v4()));
+        let store = dir.join("store");
+        let mail = crate::dropped_files::new_slot(&store, "Brief.eml").unwrap();
+        std::fs::write(&mail, b"x").unwrap();
+        std::fs::create_dir_all(dir.join("config")).unwrap();
+        std::fs::write(dir.join("config/pending_drops.sqlite"), b"kaputt ".repeat(400)).unwrap();
+
+        let conn = open(&dir.join("config")).unwrap();
+        assert!(take_waiting_list_lost(), "the user is told");
+        assert!(!take_waiting_list_lost(), "but only once");
+        put_back(&conn, &crate::dropped_files::stored_files(&store));
+        let waiting: String = conn.query_row("SELECT path FROM pending_drops", [], |r| r.get(0)).unwrap();
+        assert_eq!(Path::new(&waiting), mail);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

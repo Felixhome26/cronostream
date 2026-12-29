@@ -19,13 +19,12 @@
 // server itself has no other authentication.
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
-use std::net::Ipv4Addr;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use tiny_http::{Header, Response, Server};
 
 use crate::timeline_commands::mime_for;
 
@@ -85,7 +84,7 @@ fn adpcm_as_pcm(path: &Path, file: &mut File, metadata: &std::fs::Metadata) -> s
     }
 
     let mut head = Vec::with_capacity(WAV_HEAD_BYTES);
-    file.by_ref().take(WAV_HEAD_BYTES as u64).read_to_end(&mut head)?;
+    Read::by_ref(file).take(WAV_HEAD_BYTES as u64).read_to_end(&mut head)?;
     let decided = crate::adpcm_wav::is_ima_adpcm(&head);
     if decided == Some(false) {
         file.seek(SeekFrom::Start(0))?;
@@ -225,16 +224,22 @@ pub fn get_media_server_info(handle: tauri::State<MediaServerHandle>) -> MediaSe
     }
 }
 
+/// How long a connection may take to state its request.
+const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// Far beyond any request the webview sends, long paths included.
+const MAX_REQUEST_BYTES: u64 = 256 * 1024;
+
 /// Starts the server on a random free port and spawns its accept loop onto
 /// a dedicated OS thread (plain blocking I/O — no tokio dependency needed
 /// for a handful of concurrent local range requests).
+///
+/// One thread and one request per connection, closed after the answer. The
+/// library used before kept connections open and queued new ones behind
+/// them: pictures requested at the same moment sometimes never got an
+/// answer and their tiles stayed empty.
 pub fn start() -> MediaServerHandle {
-    let server = Server::http((Ipv4Addr::LOCALHOST, 0)).expect("Konnte lokalen Medien-Server nicht starten");
-    let port = match server.server_addr() {
-        tiny_http::ListenAddr::IP(addr) => addr.port(),
-        #[allow(unreachable_patterns)]
-        _ => panic!("erwartete eine IP-Adresse für den lokalen Medien-Server"),
-    };
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("Konnte lokalen Medien-Server nicht starten");
+    let port = listener.local_addr().expect("Konnte lokalen Medien-Server nicht starten").port();
     let token = uuid::Uuid::new_v4().to_string();
     let scope = Arc::new(Mutex::new(Scope::default()));
 
@@ -243,16 +248,111 @@ pub fn start() -> MediaServerHandle {
     let scope_for_loop = Arc::clone(&handle.scope);
 
     std::thread::spawn(move || {
-        for request in server.incoming_requests() {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else {
+                // Out of file handles, say: wait for some to come back
+                // instead of spinning.
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                continue;
+            };
             let token = token_for_loop.clone();
             let scope = Arc::clone(&scope_for_loop);
-            std::thread::spawn(move || {
-                let _ = handle_request(request, &token, &scope);
+            // `Builder` rather than `spawn`, which panics if the system has
+            // no thread left and would take the accept loop with it.
+            let _ = std::thread::Builder::new().spawn(move || {
+                if let Ok(Some(request)) = Request::read(stream) {
+                    let _ = handle_request(request, &token, &scope);
+                }
             });
         }
     });
 
     handle
+}
+
+/// The part of an HTTP request this server needs.
+struct Request {
+    stream: TcpStream,
+    head_only: bool,
+    url: String,
+    range: Option<String>,
+    if_modified_since: Option<String>,
+}
+
+impl Request {
+    /// `None` for a connection closed without a request, or one that is not
+    /// a GET or HEAD.
+    fn read(stream: TcpStream) -> std::io::Result<Option<Self>> {
+        stream.set_read_timeout(Some(REQUEST_TIMEOUT))?;
+        let _ = stream.set_nodelay(true);
+        let mut reader = BufReader::new(stream.try_clone()?.take(MAX_REQUEST_BYTES));
+        let mut line = String::new();
+        reader.read_line(&mut line)?;
+        let mut parts = line.split_whitespace();
+        let (Some(method), Some(url)) = (parts.next(), parts.next()) else { return Ok(None) };
+        if method != "GET" && method != "HEAD" {
+            return Ok(None);
+        }
+        let mut request = Request {
+            stream,
+            head_only: method == "HEAD",
+            url: url.to_string(),
+            range: None,
+            if_modified_since: None,
+        };
+        loop {
+            let mut line = Vec::new();
+            if reader.read_until(b'\n', &mut line)? == 0 {
+                return Ok(None);
+            }
+            let line = String::from_utf8_lossy(&line);
+            let line = line.trim_end();
+            if line.is_empty() {
+                return Ok(Some(request));
+            }
+            let Some((name, value)) = line.split_once(':') else { continue };
+            if name.eq_ignore_ascii_case("Range") {
+                request.range = Some(value.trim().to_string());
+            } else if name.eq_ignore_ascii_case("If-Modified-Since") {
+                request.if_modified_since = Some(value.trim().to_string());
+            }
+        }
+    }
+
+    /// Sends the answer and closes the connection. `body` with its exact
+    /// length, which the webview's media pipeline needs in order to treat a
+    /// file as seekable.
+    fn respond(mut self, status: &str, headers: &[(&str, &str)], body: Option<(u64, &mut dyn Read)>) -> std::io::Result<()> {
+        let mut head = format!("HTTP/1.1 {status}\r\nConnection: close\r\n");
+        for (name, value) in headers {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        // A 304 has no body, and a length would be read as the file's.
+        if !status.starts_with("304") {
+            head.push_str(&format!("Content-Length: {}\r\n", body.as_ref().map_or(0, |(len, _)| *len)));
+        }
+        head.push_str("\r\n");
+        self.stream.write_all(head.as_bytes())?;
+        if let (Some((len, reader)), false) = (body, self.head_only) {
+            let mut reader = BufReader::with_capacity(256 * 1024, reader.take(len));
+            // By hand rather than `io::copy`, whose small buffer would mean
+            // many times the system calls for a video.
+            loop {
+                let chunk = reader.fill_buf()?;
+                if chunk.is_empty() {
+                    break;
+                }
+                self.stream.write_all(chunk)?;
+                let n = chunk.len();
+                reader.consume(n);
+            }
+        }
+        self.stream.flush()
+    }
+
+    fn respond_empty(self, status: &str) -> std::io::Result<()> {
+        self.respond(status, &[], None)
+    }
 }
 
 fn parse_query(query: &str) -> HashMap<String, String> {
@@ -332,47 +432,47 @@ fn http_date(time: std::time::SystemTime) -> String {
 }
 
 fn handle_request(
-    request: tiny_http::Request,
+    request: Request,
     token: &str,
     scope: &Arc<Mutex<Scope>>,
 ) -> std::io::Result<()> {
-    let url = request.url().to_string();
+    let url = request.url.clone();
     let (route, query) = url.split_once('?').unwrap_or((url.as_str(), ""));
     if route != "/file" {
-        return request.respond(Response::empty(404));
+        return request.respond_empty("404 Not Found");
     }
 
     let params = parse_query(query);
 
     if params.get("token").map(String::as_str) != Some(token) {
-        return request.respond(Response::empty(403));
+        return request.respond_empty("403 Forbidden");
     }
 
     let Some(raw_path) = params.get("path") else {
-        return request.respond(Response::empty(400));
+        return request.respond_empty("400 Bad Request");
     };
     let Some(path) = resolve_allowed(scope, raw_path) else {
         // One answer for "outside the scope" and "no such file": the
         // difference is of no use to a caller that is allowed neither.
-        return request.respond(Response::empty(403));
+        return request.respond_empty("403 Forbidden");
     };
     // The converted copy made by `prepare_playback_copy`, looked up from the
     // original so it is served under the original's scope check.
     let path = match params.get("compat").map(String::as_str) {
         Some(kind) => match crate::playback_compat::cached_path(&path, kind == "video") {
             Some(copy) => copy,
-            None => return request.respond(Response::empty(404)),
+            None => return request.respond_empty("404 Not Found"),
         },
         None => path,
     };
 
     let mut file = match File::open(&path) {
         Ok(f) => f,
-        Err(_) => return request.respond(Response::empty(404)),
+        Err(_) => return request.respond_empty("404 Not Found"),
     };
     let metadata = match file.metadata() {
         Ok(m) => m,
-        Err(_) => return request.respond(Response::empty(500)),
+        Err(_) => return request.respond_empty("500 Internal Server Error"),
     };
     let mut len = metadata.len();
     let mime = mime_for(&path);
@@ -387,16 +487,11 @@ fn handle_request(
                 Box::new(std::io::Cursor::new(SharedBytes(pcm)))
             }
             Ok(None) => Box::new(file),
-            Err(_) => return request.respond(Response::empty(500)),
+            Err(_) => return request.respond_empty("500 Internal Server Error"),
         }
     } else {
         Box::new(file)
     };
-
-    let content_type_header =
-        Header::from_bytes(&b"Content-Type"[..], mime.as_bytes()).expect("gültiger Header-Wert");
-    let accept_ranges_header =
-        Header::from_bytes(&b"Accept-Ranges"[..], &b"bytes"[..]).expect("gültiger Header-Wert");
 
     // Without any freshness information WebKit has to go back to the network
     // for every new element pointing at a URL it has already fetched. For the
@@ -413,77 +508,34 @@ fn handle_request(
     // still healing itself shortly after a regeneration. Last-Modified rides
     // along so that the revalidation after it expires is a cheap 304 instead
     // of another full transfer.
-    let cache_control_header =
-        Header::from_bytes(&b"Cache-Control"[..], &b"private, max-age=600"[..]).expect("gültiger Header-Wert");
+    let cache_control = ("Cache-Control", "private, max-age=600");
     // RFC 7231 IMF-fixdate, spelled out through chrono (already a direct
     // dependency) rather than pulling in httpdate, which is only present
     // transitively. Always GMT, always English day/month abbreviations — the
     // format is fixed by the spec, so `Utc` and the literal pattern are the
     // point, not a locale choice.
     let last_modified = metadata.modified().ok().map(http_date);
-    let last_modified_header = last_modified
-        .as_deref()
-        .and_then(|s| Header::from_bytes(&b"Last-Modified"[..], s.as_bytes()).ok());
+    let mut headers = vec![("Content-Type", mime), ("Accept-Ranges", "bytes"), cache_control];
+    if let Some(date) = &last_modified {
+        headers.push(("Last-Modified", date));
+    }
 
-    let range_header = request
-        .headers()
-        .iter()
-        .find(|h| h.field.equiv("Range"))
-        .map(|h| h.value.as_str().to_string());
-
-    if let Some(range) = range_header {
-        match parse_range(&range, len) {
-            Some((start, end)) => {
-                let n = end - start + 1;
-                source.seek(SeekFrom::Start(start))?;
-
-                let content_range = Header::from_bytes(
-                    &b"Content-Range"[..],
-                    format!("bytes {start}-{end}/{len}").into_bytes(),
-                )
-                .expect("gültiger Header-Wert");
-
-                // Streamed from the file, not read into a buffer first. A
-                // player asks for "from here to the end" (`bytes=N-`) all
-                // the time, and for an MP4 whose index sits at the end of
-                // the file it does so repeatedly while it jumps between
-                // the end and the start: buffering each of those meant
-                // allocating and reading up to the whole video (100+ MB)
-                // before the first byte went out — stalls, and memory
-                // pressure that made playback stutter. A reader with a
-                // known length costs the same few KB however big the
-                // range is.
-                //
-                // The Content-Length matters: WebKitGTK's media pipeline
-                // requires it to treat a ranged, byte-addressable source as
-                // seekable video (without it every file over ~32KB was
-                // rejected as an unsupported source).
-                let mut headers = vec![content_type_header, accept_ranges_header, content_range, cache_control_header];
-                if let Some(h) = last_modified_header {
-                    headers.push(h);
-                }
-                let response = Response::new(
-                    tiny_http::StatusCode(206),
-                    headers,
-                    std::io::BufReader::with_capacity(256 * 1024, source.take(n)),
-                    Some(n as usize),
-                    None,
-                )
-                // tiny_http switches to chunked encoding (no Content-Length)
-                // for bodies >= 32KB unless told otherwise — see above.
-                .with_chunked_threshold(usize::MAX);
-                return request.respond(response);
-            }
-            None => {
-                let content_range = Header::from_bytes(
-                    &b"Content-Range"[..],
-                    format!("bytes */{len}").into_bytes(),
-                )
-                .expect("gültiger Header-Wert");
-                let response = Response::empty(416).with_header(content_range);
-                return request.respond(response);
-            }
-        }
+    if let Some(range) = &request.range {
+        let Some((start, end)) = parse_range(range, len) else {
+            let content_range = format!("bytes */{len}");
+            return request.respond("416 Range Not Satisfiable", &[("Content-Range", &content_range)], None);
+        };
+        // Streamed from the file, not read into a buffer first. A player
+        // asks for "from here to the end" (`bytes=N-`) all the time, and for
+        // an MP4 whose index sits at the end of the file it does so
+        // repeatedly while it jumps between the end and the start: buffering
+        // each of those meant allocating and reading up to the whole video
+        // (100+ MB) before the first byte went out — stalls, and memory
+        // pressure that made playback stutter.
+        source.seek(SeekFrom::Start(start))?;
+        let content_range = format!("bytes {start}-{end}/{len}");
+        headers.push(("Content-Range", &content_range));
+        return request.respond("206 Partial Content", &headers, Some((end - start + 1, &mut source)));
     }
 
     // The other half of the Last-Modified above: WebKit echoes the date back
@@ -492,29 +544,12 @@ fn handle_request(
     // equality, not "not newer": a thumbnail restored from a backup can carry
     // an older date and still be different from the cached one. Requests with
     // a Range never get here — playback is left out of this on purpose.
-    let revalidated_date = request
-        .headers()
-        .iter()
-        .find(|h| h.field.equiv("If-Modified-Since"))
-        .map(|h| h.value.as_str());
-    let unchanged = revalidated_date.is_some() && revalidated_date == last_modified.as_deref();
-    if unchanged {
-        let mut response = Response::empty(304).with_header(cache_control_header);
-        if let Some(h) = last_modified_header {
-            response.add_header(h);
-        }
-        return request.respond(response);
+    if request.if_modified_since.is_some() && request.if_modified_since == last_modified {
+        let headers: Vec<_> = headers.into_iter().filter(|(name, _)| matches!(*name, "Cache-Control" | "Last-Modified")).collect();
+        return request.respond("304 Not Modified", &headers, None);
     }
 
-    let mut response = Response::new(tiny_http::StatusCode(200), Vec::new(), source, Some(len as usize), None)
-        .with_header(content_type_header)
-        .with_header(accept_ranges_header)
-        .with_header(cache_control_header)
-        .with_chunked_threshold(usize::MAX);
-    if let Some(h) = last_modified_header {
-        response.add_header(h);
-    }
-    request.respond(response)
+    request.respond("200 OK", &headers, Some((len, &mut source)))
 }
 
 #[cfg(test)]
@@ -524,14 +559,12 @@ mod tests {
     /// A real folder with a real file in it — `resolve_allowed`
     /// canonicalizes, which only works against paths that exist.
     fn scratch() -> (PathBuf, PathBuf) {
-        let dir = std::env::temp_dir()
-            .join(format!("cronostream-media-{}", uuid::Uuid::new_v4()))
-            .canonicalize()
-            .unwrap_or_else(|_| std::env::temp_dir().join(format!("cronostream-media-{}", uuid::Uuid::new_v4())));
+        let dir = std::env::temp_dir().join(format!("cronostream-media-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
         let file = dir.join("ton.mp3");
         std::fs::write(&file, b"nicht wirklich audio").unwrap();
-        (dir.canonicalize().unwrap(), file)
+        (dir, file)
     }
 
     fn scope_with(dir: &Path, recursive: bool) -> Mutex<Scope> {
@@ -555,17 +588,23 @@ mod tests {
     #[test]
     fn a_traversal_out_of_the_granted_folder_is_refused() {
         let (dir, _) = scratch();
+        let (outside, _) = scratch();
         let scope = scope_with(&dir, true);
 
-        let escaped = dir.join("..").join("..").join("..").join("etc").join("hostname");
+        // Spelled without `canonicalize`: joining `..` to the `\\?\` path that
+        // returns on Windows resolves it right away.
+        let plain = std::env::temp_dir().join(dir.file_name().unwrap());
+        let escaped = plain.join("..").join(outside.file_name().unwrap()).join("ton.mp3");
+        assert!(escaped.is_file(), "precondition: there is a file to get at");
         assert!(
-            escaped.starts_with(&dir),
+            escaped.starts_with(&plain),
             "precondition: the unresolved path does pass a plain starts_with test"
         );
         assert!(
             resolve_allowed(&scope, &escaped.to_string_lossy()).is_none(),
             "resolving it first is what refuses it"
         );
+        std::fs::remove_dir_all(&outside).ok();
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -704,6 +743,30 @@ mod tests {
 
         let (status, _, _) = http_get(handle.port, &handle.token, &file, Some("bytes=30000000-"));
         assert!(status.contains("416"), "{status}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Connections that are open but silent, as a webview keeps them ready,
+    /// must not hold back requests that arrive together.
+    #[test]
+    fn requests_at_the_same_moment_are_all_answered() {
+        let (dir, file) = scratch();
+        let handle = start();
+        handle.allow_dir(&dir, true);
+        let idle: Vec<_> = (0..6).map(|_| TcpStream::connect((Ipv4Addr::LOCALHOST, handle.port)).unwrap()).collect();
+        let started = std::time::Instant::now();
+        std::thread::scope(|threads| {
+            for _ in 0..24 {
+                threads.spawn(|| {
+                    let (status, headers, body) = http_get(handle.port, &handle.token, &file, None);
+                    assert!(status.contains("200"), "{status}");
+                    assert!(headers.contains("connection: close"));
+                    assert!(!body.is_empty());
+                });
+            }
+        });
+        assert!(started.elapsed() < REQUEST_TIMEOUT / 2, "{:?}", started.elapsed());
+        drop(idle);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

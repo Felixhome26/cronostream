@@ -132,7 +132,7 @@ pub fn looks_like_email(path: &Path) -> bool {
     // Regular files only, checked without opening: opening a FIFO blocks
     // until something writes to it — a named pipe in a browsed folder
     // would hang the listing (and the disk search) for good.
-    if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
+    if !std::fs::metadata(path).is_ok_and(|m| m.is_file() && !crate::system_files::is_online_only(&m)) {
         return false;
     }
     let Ok(mut file) = std::fs::File::open(path) else { return false };
@@ -225,13 +225,15 @@ pub struct EmailAttachment {
 }
 
 /// The name comes from the (untrusted) mail and ends up as a file name on
-/// disk, so path separators and control characters must not survive.
+/// disk, so path separators, control characters and invisible direction
+/// marks must not survive. Nor dots and spaces at the end: Windows drops them
+/// from the file's name, and `mark_as_from_internet` would mark another file.
 fn clean_filename(raw: &str, index: usize) -> String {
-    let cleaned: String = raw
+    let cleaned: String = crate::dropped_files::without_direction_marks(raw)
         .chars()
         .map(|c| if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
         .collect();
-    let cleaned = cleaned.trim().trim_start_matches('.').to_string();
+    let cleaned = cleaned.trim().trim_start_matches('.').trim_end_matches(['.', ' ']).to_string();
     if cleaned.is_empty() { crate::trf!("Anhang {number}", number = index + 1) } else { cleaned }
 }
 
@@ -288,6 +290,7 @@ pub fn save_attachment(path: &Path, index: usize, dest_dir: &Path) -> Result<std
         std::fs::create_dir_all(dest_dir).map_err(|e| crate::trf!("Konnte Ordner nicht anlegen: {e}", e = e))?;
         let target = dest_dir.join(msg_attachment_name(attachment, index));
         std::fs::write(&target, &attachment.payload_bytes).map_err(|e| crate::trf!("Konnte Anhang nicht schreiben: {e}", e = e))?;
+        mark_as_from_internet(&target);
         return Ok(target);
     }
 
@@ -298,8 +301,23 @@ pub fn save_attachment(path: &Path, index: usize, dest_dir: &Path) -> Result<std
     std::fs::create_dir_all(dest_dir).map_err(|e| crate::trf!("Konnte Ordner nicht anlegen: {e}", e = e))?;
     let target = dest_dir.join(attachment_name(part, index));
     std::fs::write(&target, part.contents()).map_err(|e| crate::trf!("Konnte Anhang nicht schreiben: {e}", e = e))?;
+    mark_as_from_internet(&target);
     Ok(target)
 }
+
+/// Windows' mark for files from the internet, an extra data stream next to
+/// the content. With it Office opens the file in protected view with its
+/// macros blocked, and SmartScreen checks programs. Not every drive can store
+/// it (FAT), the attachment then opens without.
+#[cfg(windows)]
+fn mark_as_from_internet(target: &Path) {
+    let mut stream = target.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    let _ = std::fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n");
+}
+
+#[cfg(not(windows))]
+fn mark_as_from_internet(_target: &Path) {}
 
 /// Strips tags from an HTML fragment for a best-effort plain-text rendering
 /// — used only as the `.msg` body fallback below, where the alternative is
@@ -380,6 +398,8 @@ pub fn extract_plain_text(path: &Path) -> Result<String, String> {
 /// Remote `img`/`background` URLs are stripped (kept to `data:` only) so
 /// opening a mail never fires a tracking-pixel request; pictures embedded in
 /// the mail itself (`cid:`) are inlined first, see `inline_cid_images`.
+/// Also `None` for HTML built to stall the app (see `is_reasonable_html`):
+/// the viewer then shows the mail's text.
 pub fn extract_html(path: &Path) -> Result<Option<String>, String> {
     if is_msg_format(path) {
         let outlook = Outlook::from_path(path).map_err(|e| crate::trf!("Ungültiges .msg-Format: {e}", e = e))?;
@@ -405,7 +425,9 @@ pub fn extract_html(path: &Path) -> Result<Option<String>, String> {
                 Some((attachment.content_id.as_str(), mime, attachment.payload_bytes.as_slice()))
             })
             .collect::<Vec<_>>();
-        return Ok(raw_html.map(|html| sanitize_html(&inline_cid_images(&html, &images))));
+        return Ok(raw_html
+            .filter(|html| crate::html_limits::is_reasonable_html(html))
+            .map(|html| sanitize_html(&inline_cid_images(&html, &images))));
     }
 
     let bytes = std::fs::read(path).map_err(|e| crate::trf!("Konnte Datei nicht lesen: {e}", e = e))?;
@@ -417,6 +439,9 @@ pub fn extract_html(path: &Path) -> Result<Option<String>, String> {
     }
 
     let raw_html = message.body_html(0).map(|c| c.into_owned()).unwrap_or_default();
+    if !crate::html_limits::is_reasonable_html(&raw_html) {
+        return Ok(None);
+    }
     let images = message
         .parts
         .iter()
@@ -434,7 +459,8 @@ pub fn extract_html(path: &Path) -> Result<Option<String>, String> {
 
 /// Inline pictures embedded in one mail, decoded, at most this much: they
 /// travel to the viewer inside the HTML, and one mail full of large photos
-/// shouldn't stall it. Pictures past the limit stay empty frames.
+/// shouldn't stall it. Counted for every place a picture is shown at, since
+/// each gets its own copy. Pictures past the limit stay empty frames.
 const MAX_INLINE_IMAGE_BYTES: usize = 25 * 1024 * 1024;
 
 /// Mail programs attach pictures shown in the text as parts of their own and
@@ -445,14 +471,9 @@ fn inline_cid_images(html: &str, images: &[(&str, String, &[u8])]) -> String {
     use base64::Engine;
 
     let mut by_id = std::collections::HashMap::new();
-    let mut budget = MAX_INLINE_IMAGE_BYTES;
     for (id, mime, bytes) in images {
         let id = id.trim().trim_start_matches('<').trim_end_matches('>').to_ascii_lowercase();
-        if bytes.len() > budget || by_id.contains_key(&id) {
-            continue;
-        }
-        budget -= bytes.len();
-        by_id.insert(id, format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)));
+        by_id.entry(id).or_insert((mime, *bytes));
     }
     if by_id.is_empty() {
         return html.to_string();
@@ -461,6 +482,7 @@ fn inline_cid_images(html: &str, images: &[(&str, String, &[u8])]) -> String {
     let lower = html.to_ascii_lowercase();
     let mut out = String::with_capacity(html.len());
     let mut rest = 0;
+    let mut budget = MAX_INLINE_IMAGE_BYTES;
     while let Some(found) = lower[rest..].find("cid:") {
         let start = rest + found;
         let end = html[start..]
@@ -468,8 +490,12 @@ fn inline_cid_images(html: &str, images: &[(&str, String, &[u8])]) -> String {
             .map_or(html.len(), |len| start + len);
         out.push_str(&html[rest..start]);
         match by_id.get(&lower[start + 4..end]) {
-            Some(data_url) => out.push_str(data_url),
-            None => out.push_str(&html[start..end]),
+            Some((mime, bytes)) if bytes.len() <= budget => {
+                budget -= bytes.len();
+                out.push_str(&format!("data:{mime};base64,"));
+                base64::engine::general_purpose::STANDARD.encode_string(bytes, &mut out);
+            }
+            _ => out.push_str(&html[start..end]),
         }
         rest = end;
     }
@@ -604,6 +630,49 @@ mod tests {
         assert!(!html.contains("data:text/html"), "{html}");
         // An unknown content-id isn't a picture we have; it stays a dead link.
         assert!(!html.contains("cid:fehlt"), "{html}");
+    }
+
+    #[test]
+    fn a_picture_counts_for_every_place_it_is_shown_at() {
+        let picture = vec![0u8; 1024 * 1024];
+        let images = [("<b@x>", "image/png".to_string(), picture.as_slice())];
+        let html = "<img src=\"cid:b@x\">".repeat(400);
+        let out = inline_cid_images(&html, &images);
+        assert_eq!(out.matches("data:image/png").count(), 25);
+        assert_eq!(out.matches("cid:b@x").count(), 375);
+        assert!(out.len() < MAX_INLINE_IMAGE_BYTES * 3 / 2);
+    }
+
+    #[test]
+    fn endlessly_nested_mail_falls_back_to_its_text() {
+        let content =
+            format!("From: a@example.com\r\nSubject: Tief\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{}Hallo\r\n", "<div>".repeat(40_000));
+        let path = write_eml(&std::env::temp_dir(), "cronostream-test-nested.eml", &content);
+        let started = std::time::Instant::now();
+        let html = extract_html(&path).unwrap();
+        let text = extract_plain_text(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(html, None);
+        assert!(text.contains("Hallo"));
+        assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn attachment_names_carry_no_disguise() {
+        assert_eq!(clean_filename("rechnung\u{202E}fdp.exe", 0), "rechnungfdp.exe");
+        assert_eq!(clean_filename("evil.exe\u{200F}. .", 0), "evil.exe");
+        assert_eq!(clean_filename("\u{2066}..\u{2069}", 1), "Anhang 2");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn saved_attachments_are_marked_as_from_the_internet() {
+        let target = std::env::temp_dir().join("cronostream-test-zone.docm");
+        std::fs::write(&target, b"x").unwrap();
+        mark_as_from_internet(&target);
+        let zone = std::fs::read_to_string(format!("{}:Zone.Identifier", target.display())).unwrap();
+        std::fs::remove_file(&target).ok();
+        assert!(zone.contains("ZoneId=3"));
     }
 
     #[test]

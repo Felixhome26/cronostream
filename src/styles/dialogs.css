@@ -10,6 +10,39 @@
   z-index: 50;
 }
 
+/* WebKitGTK paints overlay scrollbars last, above whatever covers their list:
+   without this they draw a line across an open dialog or menu. They take no
+   room, so nothing moves. Linux only: Windows' scrollbars do take room,
+   and only WebKit knows hanging-punctuation. */
+@supports (hanging-punctuation: first) {
+  body:has(
+      .modal-overlay,
+      .record-modal,
+      .review-modal__backdrop,
+      .diary-modal,
+      .pending-modal,
+      .phases-modal,
+      .toolbar-dropdown__menu,
+      .context-menu,
+      .tile-menu--floating
+    )
+    :is(.browser-overlay, .start-screen)
+    *:not(
+      .modal-overlay *,
+      .record-modal *,
+      .review-modal__backdrop,
+      .review-modal__backdrop *,
+      .diary-modal *,
+      .pending-modal *,
+      .phases-modal *,
+      .toolbar-dropdown__menu,
+      .context-menu,
+      .tile-menu--floating
+    ) {
+    scrollbar-width: none;
+  }
+}
+
 .modal-card {
   width: min(420px, 90vw);
   /* Caps the card to the viewport and scrolls its own content instead of
@@ -49,8 +82,14 @@
   line-height: 1.4;
 }
 
+/* Two buttons too wide for one line go below each other, never broken words. */
+.modal-card__actions .btn {
+  white-space: nowrap;
+}
+
 .modal-card__actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 0.6rem;
   /* Stays reachable at the bottom of the viewport while the card's own

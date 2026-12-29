@@ -46,7 +46,7 @@ pub fn start_duplicate_project(
     }
     copy_task::ensure_destination_outside_source(&src, &dst)?;
 
-    let (task_id, cancel) = tasks.register();
+    let (task_id, cancel) = tasks.register(&[&src])?;
     let src_for_rewrite = src.clone();
     let name_for_db = trimmed_name.clone();
     copy_task::spawn_copy(

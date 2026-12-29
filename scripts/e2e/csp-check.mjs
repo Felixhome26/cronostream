@@ -177,8 +177,8 @@ try {
                        return img && img.complete && img.naturalWidth > 0;`;
 
   // Photo and video tiles both show a thumbnail from the media server; the
-  // viewer tells them apart.
-  for (const [index] of kinds.map((k, i) => [i, k]).filter(([, k]) => k.includes("127.0.0.1"))) {
+  // viewer tells them apart. Documents have one too and come further down.
+  for (const [index] of kinds.map((k, i) => [i, k]).filter(([, k]) => k.includes("127.0.0.1") && !/\.(docx|pdf)/.test(k))) {
     await open(index);
     const shown = await s.waitFor(`return document.querySelector("video") ? "video" : (${`(() => { ${viewerImage} })()`}) ? "image" : null;`, 10000);
     if (shown === "video") {

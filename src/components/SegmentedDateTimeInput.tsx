@@ -1,64 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import { currentLanguage, t, type Language } from "../i18n";
 import { getEarliestDateYear } from "../utils/datetime";
+import {
+  formatValue,
+  hour12FromHour24,
+  hour24FromHour12,
+  isImpossible,
+  isIncomplete,
+  parseValue,
+  stepBy,
+  typeInto,
+  TYPED_MAX,
+  type Fields,
+  type NumericKind,
+} from "../utils/dateFields";
 
-// "YYYY-MM-DDTHH:mm" in local time — same format `toDatetimeLocalValue` /
-// `fromDatetimeLocalValue` (src/utils/datetime.ts) produce and parse, so
-// this is a drop-in replacement for a native <input type="datetime-local">
-// wherever the caller already speaks that format.
-interface Fields {
-  year: number;
-  month: number; // 1-12
-  day: number;
-  hour: number; // 0-23, always 24h internally regardless of display locale
-  minute: number;
-}
+// Values are "YYYY-MM-DDTHH:mm" in local time — same format
+// `toDatetimeLocalValue` / `fromDatetimeLocalValue` (src/utils/datetime.ts)
+// produce and parse, so this is a drop-in replacement for a native <input
+// type="datetime-local"> wherever the caller already speaks that format.
 
-function parseValue(value: string): Fields {
-  // "" is an empty field (dateOnly callers with nothing entered yet): it
-  // shows as 00.00.0000 and reports "" until day, month and year are set.
-  if (!value) return { year: 0, month: 0, day: 0, hour: 0, minute: 0 };
-  const [datePart, timePart] = value.split("T");
-  const [year, month, day] = datePart.split("-").map(Number);
-  const [hour, minute] = (timePart ?? "00:00").split(":").map(Number);
-  return { year, month, day, hour, minute };
-}
-
-function formatValue(f: Fields): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  // The year pads to four digits like every other field pads to two: a
-  // half-typed "2" would otherwise produce "2-10-09T14:30", which `new
-  // Date()` rejects outright — and the caller's save would then abort
-  // without a word (see `fromDatetimeLocalValue`).
-  return `${String(f.year).padStart(4, "0")}-${pad(f.month)}-${pad(f.day)}T${pad(f.hour)}:${pad(f.minute)}`;
-}
-
-// JS's own day-0-of-next-month trick: with `month` already 1-based, passing
-// it straight as the (0-based) month argument lands one month ahead, so day
-// 0 of that is the last day of the month actually meant.
-function daysInMonth(year: number, month: number): number {
-  return new Date(year, month, 0).getDate();
-}
-
-function isIncomplete(f: Fields): boolean {
-  return f.year === 0 || f.month === 0 || f.day === 0;
-}
-
-function clamp(n: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, n));
-}
-
-function hour12FromHour24(h: number): number {
-  const h12 = h % 12;
-  return h12 === 0 ? 12 : h12;
-}
-
-function hour24FromHour12(h12: number, isPM: boolean): number {
-  const base = h12 % 12;
-  return isPM ? base + 12 : base;
-}
-
-type FieldKind = "day" | "month" | "year" | "hour24" | "hour12" | "minute" | "ampm";
+type FieldKind = NumericKind | "ampm";
 
 type Token = { type: "field"; kind: FieldKind } | { type: "sep"; text: string };
 
@@ -101,6 +63,10 @@ function tokensForLanguage(lang: Language, includeTime: boolean): Token[] {
 interface Props {
   /// "YYYY-MM-DDTHH:mm", local time — see `toDatetimeLocalValue`.
   value: string;
+  /// Every edit, also one that is no date (yet): "2015-02-31T12:00" while
+  /// the year is still to be typed. A caller that saves this rather than
+  /// waiting for `onCommit` has to check it (`fromDatetimeLocalValue` gives
+  /// null, `isRealDate` false).
   onChange: (value: string) => void;
   /// Fires when focus leaves the whole control (every segment, not just
   /// one) — mirrors a native input's onBlur, since the caller only wants to
@@ -113,6 +79,9 @@ interface Props {
   /// caller, which need not have been applied by the time this fires — and
   /// a save reading the lagging copy would write the value from before the
   /// final keystroke.
+  ///
+  /// Not called for a date that does not exist: the field then stays as
+  /// typed, marked red, until it is corrected.
   onCommit?: (value: string) => void;
   className?: string;
   /// Already-translated label for where this timestamp came from (e.g.
@@ -156,6 +125,10 @@ export default function SegmentedDateTimeInput({ value, onChange: onChangeRaw, o
   const [bufferIndex, setBufferIndex] = useState<number | null>(null);
   const [buffer, setBuffer] = useState("");
   const [isPM, setIsPM] = useState(() => parseValue(value).hour >= 12);
+  // An impossible date is only pointed out once editing pauses: on the way
+  // from 05.05.2019 to 29.02.2020 the field passes through 29.02.2019.
+  const [checked, setChecked] = useState(false);
+  const wrong = checked && isImpossible(fields);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const fieldRefs = useRef<Record<number, HTMLInputElement | null>>({});
@@ -196,13 +169,21 @@ export default function SegmentedDateTimeInput({ value, onChange: onChangeRaw, o
     };
   }
 
-  function finalizeFields(): string {
+  /// The finished value, or null if there is no such date.
+  function finalizeFields(): string | null {
+    setChecked(true);
+    if (isImpossible(fields)) return null;
     const clamped = clampFuture(fields);
     if (clamped !== fields) {
       setFields(clamped);
       onChange(valueOf(clamped));
     }
     return valueOf(clamped);
+  }
+
+  function commit() {
+    const value = finalizeFields();
+    if (value !== null) onCommit?.(value);
   }
 
   function commitFields(next: Fields) {
@@ -253,53 +234,18 @@ export default function SegmentedDateTimeInput({ value, onChange: onChangeRaw, o
     }
   }
 
-  function maxFor(kind: FieldKind): number {
-    switch (kind) {
-      case "day":
-        return daysInMonth(fields.year, fields.month);
-      case "month":
-        return 12;
-      case "year":
-        return 9999;
-      case "hour24":
-        return 23;
-      case "hour12":
-        return 12;
-      case "minute":
-        return 59;
-      case "ampm":
-        return 0;
-    }
+  function put(next: Fields) {
+    // A 24-hour time typed on the 12-hour clock brings its own half of the day.
+    if (next.hour !== fields.hour) setIsPM(next.hour >= 12);
+    commitFields(next);
   }
 
-  function minFor(kind: FieldKind): number {
-    return kind === "year" || kind === "hour24" || kind === "minute" ? 0 : 1;
-  }
-
-  function applyNumeric(kind: FieldKind, numeric: number) {
-    const clamped = clamp(numeric, minFor(kind), maxFor(kind));
-    if (kind === "year") {
-      commitFields({ ...fields, year: clamped });
-    } else if (kind === "month") {
-      const day = Math.min(fields.day, daysInMonth(fields.year, clamped));
-      commitFields({ ...fields, month: clamped, day });
-    } else if (kind === "day") {
-      commitFields({ ...fields, day: clamped });
-    } else if (kind === "hour24") {
-      commitFields({ ...fields, hour: clamped });
-    } else if (kind === "hour12") {
-      commitFields({ ...fields, hour: hour24FromHour12(clamped, isPM) });
-    } else if (kind === "minute") {
-      commitFields({ ...fields, minute: clamped });
-    }
-  }
-
-  function handleDigit(index: number, kind: FieldKind, digit: string) {
+  function handleDigit(index: number, kind: NumericKind, digit: string) {
     const len = FIELD_LEN[kind];
     const startingFresh = bufferIndex !== index;
     const newBuffer = (startingFresh ? "" : buffer) + digit;
     const numeric = parseInt(newBuffer, 10);
-    const max = maxFor(kind);
+    const max = TYPED_MAX[kind];
 
     // The year is the one field whose partial readings are values in their
     // own right: "2" and "20" on the way to "2004" are the years 2 and 20,
@@ -319,12 +265,12 @@ export default function SegmentedDateTimeInput({ value, onChange: onChangeRaw, o
       }
       setBuffer("");
       setBufferIndex(null);
-      applyNumeric(kind, numeric);
+      put(typeInto(fields, kind, numeric, isPM));
       moveToAdjacent(index, 1);
       return;
     }
 
-    applyNumeric(kind, numeric);
+    put(typeInto(fields, kind, numeric, isPM));
 
     // A second digit could still change the value (e.g. day "1" might
     // become "15") unless the field is already at its max length, or no
@@ -343,6 +289,7 @@ export default function SegmentedDateTimeInput({ value, onChange: onChangeRaw, o
   }
 
   function handleKeyDown(ev: React.KeyboardEvent<HTMLInputElement>, index: number, kind: FieldKind) {
+    if (ev.key !== "Enter" && ev.key !== "Tab") setChecked(false);
     if (/^[0-9]$/.test(ev.key) && kind !== "ampm") {
       ev.preventDefault();
       handleDigit(index, kind, ev.key);
@@ -364,21 +311,9 @@ export default function SegmentedDateTimeInput({ value, onChange: onChangeRaw, o
         commitFields({ ...fields, hour: hour24FromHour12(hour12FromHour24(fields.hour), nextIsPM) });
         return;
       }
-      const current =
-        kind === "day"
-          ? fields.day
-          : kind === "month"
-            ? fields.month
-            : kind === "year"
-              ? fields.year
-              : kind === "hour24"
-                ? fields.hour
-                : kind === "hour12"
-                  ? hour12FromHour24(fields.hour)
-                  : fields.minute;
       setBuffer("");
       setBufferIndex(null);
-      applyNumeric(kind, current + delta);
+      put(stepBy(fields, kind, delta, isPM));
       return;
     }
     if (ev.key === "ArrowLeft") {
@@ -408,7 +343,7 @@ export default function SegmentedDateTimeInput({ value, onChange: onChangeRaw, o
     }
     if (ev.key === "Enter") {
       ev.preventDefault();
-      onCommit?.(finalizeFields());
+      commit();
       return;
     }
     // Anything else (Tab, Escape, …) is left to the browser/parent — Tab
@@ -427,13 +362,13 @@ export default function SegmentedDateTimeInput({ value, onChange: onChangeRaw, o
     // `fields` is already the value to hand on.
     setBuffer("");
     setBufferIndex(null);
-    onCommit?.(finalizeFields());
+    commit();
   }
 
   const input = (
     <div
       ref={containerRef}
-      className={`dt-input text-input${className ? ` ${className}` : ""}`}
+      className={`dt-input text-input${wrong ? " dt-input--wrong" : ""}${className ? ` ${className}` : ""}`}
       onBlur={handleContainerBlur}
     >
       {tokens.map((token, index) =>
@@ -448,7 +383,8 @@ export default function SegmentedDateTimeInput({ value, onChange: onChangeRaw, o
               fieldRefs.current[index] = el;
             }}
             className="dt-input__field"
-            style={{ width: `${FIELD_LEN[token.kind]}ch` }}
+            // "AM"/"PM" are wider than two digits.
+            style={{ width: `${token.kind === "ampm" ? 3 : FIELD_LEN[token.kind]}ch` }}
             inputMode={token.kind === "ampm" ? undefined : "numeric"}
             value={displayFor(index, token.kind)}
             onChange={() => {
@@ -472,8 +408,14 @@ export default function SegmentedDateTimeInput({ value, onChange: onChangeRaw, o
             }}
             onKeyDown={(ev) => handleKeyDown(ev, index, token.kind)}
             aria-label={token.kind}
+            aria-invalid={wrong || undefined}
           />
         ),
+      )}
+      {wrong && (
+        <span className="dt-input__wrong" role="alert">
+          {t("dateField.impossible")}
+        </span>
       )}
     </div>
   );

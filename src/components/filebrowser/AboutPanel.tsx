@@ -12,6 +12,7 @@ import {
 } from "../../utils/updateCheck";
 import PreferencesGroup from "./settings/PreferencesGroup";
 import PreferencesRow, { ToggleRow } from "./settings/PreferencesRow";
+import { SteadyLabel } from "../ProgressStatus";
 
 interface LicenseEntry {
   name: string;
@@ -132,7 +133,9 @@ function UpdateGroup() {
             </div>
           ) : (
             <button className="btn" disabled={checking} onClick={() => void checkNow()}>
-              {checking ? t("update.checking") : t("update.checkNow")}
+              <SteadyLabel widest={checking ? t("update.checkNow") : t("update.checking")}>
+                {checking ? t("update.checking") : t("update.checkNow")}
+              </SteadyLabel>
             </button>
           )
         }

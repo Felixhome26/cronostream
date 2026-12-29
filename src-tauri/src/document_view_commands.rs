@@ -21,6 +21,7 @@ fn stored_pdf(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
     let state = app.state::<AppStateHandle>();
     let guard = state.lock().map_err(|e| e.to_string())?;
     let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
+    crate::privacy::ensure_visible(current, id)?;
     let stored: String = current
         .conn
         .query_row(

@@ -242,6 +242,10 @@ pub async fn get_file_preview(app: AppHandle, path: String) -> Result<String, St
             }
         }
 
+        if crate::system_files::is_online_only(&metadata) {
+            return Err(crate::i18n::tr("Die Datei ist nur online gespeichert.").to_string());
+        }
+
         let has_ext = |ext: &str| path_obj.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(ext));
         let bytes = match fsbrowse::classify(path_obj) {
             FileKind::Image => preview::image_preview_bytes(path_obj),
@@ -278,6 +282,7 @@ pub async fn get_email_headers(paths: Vec<String>) -> Result<HashMap<String, cra
     tauri::async_runtime::spawn_blocking(move || {
         paths
             .into_iter()
+            .filter(|path| !crate::system_files::is_online_only_path(Path::new(path)))
             .filter_map(|path| {
                 let meta = crate::safe_io::catch_panic(|| crate::email::parse_meta(Path::new(&path))).ok()?;
                 Some((path, meta))
@@ -307,6 +312,9 @@ pub async fn get_email_headers(paths: Vec<String>) -> Result<HashMap<String, cra
 #[tauri::command]
 pub async fn get_email_text_preview(path: String) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        if crate::system_files::is_online_only_path(Path::new(&path)) {
+            return Ok(None);
+        }
         let text = crate::email::extract_plain_text(Path::new(&path))?;
         let trimmed = text.trim();
         if trimmed.is_empty() {
@@ -346,6 +354,9 @@ const DOCUMENT_PREVIEW_CHARS: usize = 2000;
 #[tauri::command]
 pub async fn get_document_text_preview(path: String) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        if crate::system_files::is_online_only_path(Path::new(&path)) {
+            return Ok(None);
+        }
         let text = match crate::doc_text::extract_text(Path::new(&path)) {
             Ok(text) => text,
             Err(_) => return Ok(None),
@@ -384,6 +395,7 @@ pub async fn add_items(app: AppHandle, paths: Vec<String>) -> Result<AddItemsRes
     // state by AppHandle inside the closure since a tauri::State borrow
     // can't cross into a 'static spawn_blocking closure.
     tauri::async_runtime::spawn_blocking(move || {
+        let _in_use = crate::copy_task::use_open_stream(&app)?;
         let state = app.state::<AppStateHandle>();
 
         let batch_id = if paths.len() > 1 {
@@ -398,7 +410,7 @@ pub async fn add_items(app: AppHandle, paths: Vec<String>) -> Result<AddItemsRes
         // the copying in between can take minutes for a big batch, and
         // holding the lock through it would stall every other command
         // (search, notes, the drop box) until the import is done.
-        let (project_path, default_percent, quick_hash_decisions, to_prepare) = {
+        let (project_path, default_percent, quick_hash_decisions, to_prepare, layout) = {
             let guard = state.lock().map_err(|e| e.to_string())?;
             let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
 
@@ -418,6 +430,7 @@ pub async fn add_items(app: AppHandle, paths: Vec<String>) -> Result<AddItemsRes
                 items::default_video_frame_percent(&current.conn),
                 items::quick_hash_decisions(&current.conn, &to_prepare),
                 to_prepare,
+                crate::folder_layout::Layout::load(&current.conn, &current.path)?,
             )
         };
 
@@ -438,6 +451,7 @@ pub async fn add_items(app: AppHandle, paths: Vec<String>) -> Result<AddItemsRes
         let progress_total = chunks.iter().map(|c| c.len()).sum();
         let progress_done = AtomicUsize::new(0);
         let quick_hash_decisions = &quick_hash_decisions;
+        let layout = &layout;
         let prepared_results: Vec<(String, Result<items::PreparedItem, String>)> = std::thread::scope(|scope| {
             let handles: Vec<_> = chunks
                 .into_iter()
@@ -451,7 +465,7 @@ pub async fn add_items(app: AppHandle, paths: Vec<String>) -> Result<AddItemsRes
                             .map(|path| {
                                 let compute_quick_hash = quick_hash_decisions.get(&path).copied().unwrap_or(false);
                                 let result =
-                                    items::prepare_item(project_path, Path::new(&path), default_percent, None, compute_quick_hash);
+                                    items::prepare_item(project_path, Path::new(&path), default_percent, None, compute_quick_hash, layout, None);
                                 let done = progress_done.fetch_add(1, Ordering::SeqCst) + 1;
                                 let file_name = Path::new(&path)
                                     .file_name()
@@ -583,22 +597,13 @@ pub fn rotate_path(state: State<AppStateHandle>, path: String, delta: i32) -> Re
     let guard = state.lock().map_err(|e| e.to_string())?;
     let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
 
-    let imported_item: Option<(String, i32)> = current
+    let imported_item: Option<String> = current
         .conn
-        .query_row(
-            "SELECT id, rotation FROM items WHERE source_path = ?1 AND removed_at IS NULL",
-            params![path],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
+        .query_row("SELECT id FROM items WHERE source_path = ?1 AND removed_at IS NULL", params![path], |row| row.get(0))
         .ok();
 
-    if let Some((item_id, existing)) = imported_item {
-        let new_rotation = (((existing + delta) % 360) + 360) % 360;
-        current
-            .conn
-            .execute("UPDATE items SET rotation = ?1 WHERE id = ?2", params![new_rotation, item_id])
-            .map_err(|e| crate::trf!("Konnte Drehung nicht speichern: {e}", e = e))?;
-        return Ok(new_rotation);
+    if let Some(item_id) = imported_item {
+        return Ok(crate::timeline_commands::turn_items(&current.conn, &[item_id], delta)?[0]);
     }
 
     let existing: i32 = current
@@ -833,7 +838,7 @@ pub fn project_disk_usage(state: State<AppStateHandle>) -> Result<u64, String> {
 /// file manager we start.
 #[tauri::command(async)]
 pub fn reveal_in_folder(app: AppHandle, path: String) -> Result<(), String> {
-    let p = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
+    let p = std::fs::canonicalize(&path).map_err(crate::os_error::message)?;
     let result = reveal_path(&p);
     if let Err(e) = &result {
         crate::debug_log::append(&app, &format!("reveal_in_folder {}: {e}", p.display()));
@@ -889,11 +894,50 @@ const EXECUTABLE_EXTENSIONS: &[&str] = &[
     "wsf", "wsh", "hta", "lnk", "url", "reg", "jar", "appref-ms", "sh", "bash", "zsh", "csh", "ksh", "fish",
     "run", "desktop", "appimage", "app", "command", "tool", "py", "pyw", "pl", "rb", "scpt", "applescript",
     "action", "workflow",
+    // More of Windows: installers, script hosts, consoles, and files that
+    // carry or point to a command.
+    "msu", "mst", "msh", "ps1xml", "ps2", "psc1", "psd1", "ws", "wsc", "sct", "vb", "msc", "chm", "hlp",
+    "jnlp", "application", "gadget", "xbap", "settingcontent-ms", "library-ms", "search-ms",
+    "searchconnector-ms", "scf", "shs", "shb", "inf", "ins", "isp", "diagcab", "theme", "themepack",
+    "deskthemepack", "rdp", "wsb", "website", "appinstaller", "xll", "wll",
+    // More of macOS.
+    "terminal", "fileloc", "inetloc", "webloc", "mobileconfig", "prefpane",
 ];
+
+/// Documents that can carry program code of their own.
+const MACRO_EXTENSIONS: &[&str] = &[
+    "docm", "dotm", "xlsm", "xltm", "xlam", "xlsb", "xla", "xlm", "xlw", "slk", "iqy", "pptm", "potm", "ppam", "ppsm",
+    "sldm", "ppa", "accdb", "accde", "accda", "accdr", "mdb", "mde", "mda", "ade", "adp",
+];
+
+/// Disk images and installation packages: the system mounts or installs
+/// them, and what is inside no longer counts as coming from the internet.
+const CONTAINER_EXTENSIONS: &[&str] = &[
+    "iso", "img", "vhd", "vhdx", "msix", "msixbundle", "appx", "appxbundle", "deb", "rpm", "flatpak",
+    "flatpakref", "flatpakrepo", "snap", "dmg", "pkg", "mpkg",
+];
+
+/// Why opening a file asks first.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum OpenRisk {
+    Program,
+    Macros,
+    Container,
+}
+
+impl OpenRisk {
+    fn question(self) -> &'static str {
+        crate::i18n::tr(match self {
+            OpenRisk::Program => "„{name}“ ist ein Programm, ein Skript oder eine Systemdatei und kann beim Öffnen Befehle ausführen. Trotzdem öffnen?",
+            OpenRisk::Macros => "„{name}“ kann Makros enthalten, also Programmcode, der beim Öffnen des Dokuments ausgeführt wird. Trotzdem öffnen?",
+            OpenRisk::Container => "„{name}“ ist ein Datenträgerabbild oder Installationspaket und kann Programme enthalten. Trotzdem öffnen?",
+        })
+    }
+}
 
 /// Opens a file with its default application. Own command instead of the
 /// opener plugin's `openPath`, which the webview may no longer call: a
-/// program or script opened that way runs, and the path can come from a
+/// program or script opened that way runs (likewise macros, see `OpenRisk`), and the path can come from a
 /// foreign e-mail attachment. Those ask first, in a dialog raised from
 /// here, so a compromised webview can't skip the question. Returns whether
 /// the file was opened.
@@ -903,16 +947,13 @@ pub fn open_path_checked(window: tauri::WebviewWindow, path: String) -> Result<b
 
     // Canonical first, so a harmless-looking symlink to a script is judged
     // by the file that would actually be opened.
-    let p = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
-    if looks_executable(&p) {
-        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let p = std::fs::canonicalize(&path).map_err(crate::os_error::message)?;
+    if let Some(risk) = open_risk(&p) {
+        let name = p.file_name().map(|n| crate::dropped_files::without_direction_marks(&n.to_string_lossy())).unwrap_or_default();
         let confirmed = window
             .dialog()
-            .message(
-                crate::i18n::tr("„{name}“ ist ein Programm oder Skript und wird beim Öffnen ausgeführt. Trotzdem öffnen?")
-                    .replace("{name}", &name),
-            )
-            .title(crate::i18n::tr("Programm öffnen?"))
+            .message(risk.question().replace("{name}", &name))
+            .title(crate::i18n::tr("Datei öffnen?"))
             .kind(MessageDialogKind::Warning)
             .buttons(MessageDialogButtons::OkCancelCustom(
                 crate::i18n::tr("Öffnen").to_string(),
@@ -924,8 +965,39 @@ pub fn open_path_checked(window: tauri::WebviewWindow, path: String) -> Result<b
             return Ok(false);
         }
     }
-    tauri_plugin_opener::open_path(&p, None::<&str>).map_err(|e| e.to_string())?;
-    Ok(true)
+    let result = open_with_default(&crate::system_files::plain(p.clone()));
+    if let Err(e) = &result {
+        crate::debug_log::append(window.app_handle(), &format!("open_path_checked {}: {e}", p.display()));
+    }
+    result.map(|_| true)
+}
+
+/// Not the opener plugin on Linux: in the AppImage its `xdg-open` inherits
+/// the AppImage's environment, the program started then dies at once and
+/// nothing says so (see `host_command`).
+#[cfg(target_os = "linux")]
+fn open_with_default(p: &Path) -> Result<(), String> {
+    let failed = || crate::i18n::tr("Die Datei ließ sich nicht öffnen. Möglicherweise ist für diese Dateiart kein Programm eingerichtet.").to_string();
+    let mut child = host_command("xdg-open").arg(p).spawn().map_err(|e| format!("{} ({e})", failed()))?;
+    // It normally returns at once, with an error code if nothing could be
+    // started. On some desktops it stays as long as the program runs.
+    for _ in 0..60 {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => return Err(format!("{} ({status})", failed())),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open_with_default(p: &Path) -> Result<(), String> {
+    tauri_plugin_opener::open_path(p, None::<&str>).map_err(|e| e.to_string())
 }
 
 /// Opens a web address (or mailto:/tel:) in the default program. Own command
@@ -947,13 +1019,70 @@ fn is_external_address(url: &str) -> bool {
     ["http://", "https://", "mailto:", "tel:"].iter().any(|p| lower.starts_with(p))
 }
 
+/// A `mailto:` address without its `attach` and `attachment` parameters: some
+/// mail programs attach the file named there, so a link in a foreign mail
+/// could slip one of the user's own files into the reply. Everything else
+/// stays as it is. `xdg-email` takes `?` and `&` as the same separator, so
+/// this does too.
+fn without_mailto_attachments(url: &str) -> std::borrow::Cow<'_, str> {
+    let is_attachment = |parameter: &str| {
+        let key = parameter.split('=').next().unwrap_or("");
+        let key: String = percent_decoded(key).chars().filter(|c| !c.is_whitespace() && !c.is_control()).collect();
+        key.eq_ignore_ascii_case("attach") || key.eq_ignore_ascii_case("attachment")
+    };
+    let is_mailto = url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("mailto:"));
+    if !is_mailto || !url.split(['?', '&']).skip(1).any(is_attachment) {
+        return url.into();
+    }
+
+    // Each part ends in the separator in front of the next one.
+    let mut out = String::with_capacity(url.len());
+    let mut separator = "";
+    for part in url.split_inclusive(['?', '&']) {
+        let (parameter, next) = match part.strip_suffix(['?', '&']) {
+            Some(parameter) => (parameter, &part[parameter.len()..]),
+            None => (part, ""),
+        };
+        if out.is_empty() || !is_attachment(parameter) {
+            out.push_str(separator);
+            out.push_str(parameter);
+            separator = next;
+        } else if separator != "?" {
+            // A removed first parameter leaves its `?` to the next one.
+            separator = next;
+        }
+    }
+    out.into()
+}
+
+fn percent_decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let digit = |i: usize| bytes.get(i).and_then(|b| (*b as char).to_digit(16));
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match (bytes[i], digit(i + 1), digit(i + 2)) {
+            (b'%', Some(high), Some(low)) => {
+                out.push((high * 16 + low) as u8);
+                i += 3;
+            }
+            (byte, ..) => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// The work of `open_external_url`, also for links clicked in a mail (the
 /// windows' new-window handler in lib.rs).
 pub fn open_in_browser(url: &str) -> Result<(), String> {
     if !is_external_address(url) {
         return Err("unsupported scheme".to_string());
     }
-    let url = url.trim();
+    let url = without_mailto_attachments(url.trim());
+    let url = url.as_ref();
     #[cfg(target_os = "linux")]
     {
         let mut child = host_command("xdg-open").arg(url).spawn().map_err(|e| e.to_string())?;
@@ -970,49 +1099,72 @@ pub fn open_in_browser(url: &str) -> Result<(), String> {
 }
 
 /// A program of the host system, started from the app without what the
-/// AppImage put into the environment for itself: its libraries, GTK and
-/// GStreamer settings and search paths would otherwise end up in the file
-/// manager or browser started (`AppRun` and the hooks in `apprun-hooks/`).
-/// Outside an AppImage only the library variables are dropped, which a
-/// normal start doesn't set anyway.
+/// AppImage put into the environment for itself. Left in, it breaks the
+/// program started, mostly without a word: libraries of another version, or
+/// `PYTHONHOME`, which ended every text editor with Python plugins at once.
 #[cfg(target_os = "linux")]
 pub(crate) fn host_command(program: &str) -> std::process::Command {
     use std::process::{Command, Stdio};
     let mut cmd = Command::new(program);
-    for var in ["LD_LIBRARY_PATH", "LD_PRELOAD", "GIO_MODULE_DIR", "GSETTINGS_SCHEMA_DIR", "GDK_PIXBUF_MODULE_FILE"] {
-        cmd.env_remove(var);
-    }
-    if let Some(appdir) = std::env::var_os("APPDIR").filter(|d| !d.is_empty()) {
-        for var in [
-            "APPDIR", "APPIMAGE", "ARGV0", "OWD", "GI_TYPELIB_PATH", "GTK_DATA_PREFIX", "GTK_THEME", "GTK_EXE_PREFIX",
-            "GTK_PATH", "GTK_IM_MODULE_FILE", "GST_REGISTRY_REUSE_PLUGIN_SCANNER", "GST_PLUGIN_SYSTEM_PATH_1_0",
-            "GST_PLUGIN_PATH_1_0", "GST_PLUGIN_SCANNER_1_0", "GST_PTP_HELPER_1_0",
-        ] {
-            cmd.env_remove(var);
-        }
-        let appdir = Path::new(&appdir);
-        for var in ["PATH", "XDG_DATA_DIRS"] {
-            if let Some(value) = std::env::var_os(var) {
-                let kept: Vec<_> = std::env::split_paths(&value).filter(|p| !p.starts_with(appdir)).collect();
-                if let Ok(joined) = std::env::join_paths(kept) {
-                    cmd.env(var, joined);
-                }
-            }
-        }
+    let appdir = std::env::var_os("APPDIR").filter(|d| !d.is_empty());
+    for (name, value) in host_env_changes(std::env::vars_os(), appdir.as_deref().map(Path::new)) {
+        match value {
+            Some(value) => cmd.env(name, value),
+            None => cmd.env_remove(name),
+        };
     }
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     cmd
 }
 
-fn looks_executable(p: &Path) -> bool {
-    if p.is_dir() {
-        return false;
+/// What `host_command` changes: every variable that points into the AppImage,
+/// whatever its name, so one added by a later bundler is covered too. Lists
+/// keep their other entries; `None` drops the variable. Outside an AppImage
+/// only the library variables go, which a normal start doesn't set anyway.
+#[cfg(target_os = "linux")]
+fn host_env_changes(
+    vars: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+    appdir: Option<&Path>,
+) -> Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> {
+    use std::os::unix::ffi::OsStrExt;
+    const ALWAYS: &[&str] = &["LD_LIBRARY_PATH", "LD_PRELOAD"];
+    // Set by the AppImage without naming its folder.
+    const IN_APPIMAGE: &[&str] = &["APPDIR", "APPIMAGE", "ARGV0", "OWD", "GTK_THEME", "GST_REGISTRY_REUSE_PLUGIN_SCANNER"];
+    let mut changes = Vec::new();
+    for (name, value) in vars {
+        let named = |list: &[&str]| list.iter().any(|n| name == *n);
+        if named(ALWAYS) || (appdir.is_some() && named(IN_APPIMAGE)) {
+            changes.push((name, None));
+            continue;
+        }
+        let Some(appdir) = appdir else { continue };
+        let inside = appdir.as_os_str().as_bytes();
+        if !value.as_bytes().windows(inside.len()).any(|part| part == inside) {
+            continue;
+        }
+        let kept: Vec<_> =
+            std::env::split_paths(&value).filter(|p| !p.as_os_str().is_empty() && !p.starts_with(appdir)).collect();
+        let kept = if kept.is_empty() { None } else { std::env::join_paths(kept).ok() };
+        changes.push((name, kept));
     }
-    let by_extension = p
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| EXECUTABLE_EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)));
-    by_extension || has_executable_magic(p)
+    changes
+}
+
+fn open_risk(p: &Path) -> Option<OpenRisk> {
+    if p.is_dir() {
+        return None;
+    }
+    let extension = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let is_one_of = |list: &[&str]| list.iter().any(|x| x.eq_ignore_ascii_case(extension));
+    if is_one_of(EXECUTABLE_EXTENSIONS) || has_executable_magic(p) {
+        Some(OpenRisk::Program)
+    } else if is_one_of(MACRO_EXTENSIONS) {
+        Some(OpenRisk::Macros)
+    } else if is_one_of(CONTAINER_EXTENSIONS) {
+        Some(OpenRisk::Container)
+    } else {
+        None
+    }
 }
 
 /// Native binaries (PE, ELF, Mach-O) and scripts with a shebang, whatever
@@ -1048,23 +1200,81 @@ mod tests {
     }
 
     #[test]
-    fn looks_executable_by_extension_and_content() {
+    fn risky_files_are_told_by_extension_and_content() {
         let dir = std::env::temp_dir().join(format!("cronostream-open-check-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let cases: [(&str, &[u8], bool); 6] = [
-            ("foto.JPG", b"\xff\xd8\xff\xe0", false),
-            ("brief.pdf", b"%PDF-1.7", false),
-            ("anhang.EXE", b"MZ\x90\x00", true),
-            ("rechnung.pdf.lnk", b"L\x00\x00\x00", true),
-            ("ohne-endung", b"#!/bin/sh\n", true),
-            ("elf", b"\x7fELF", true),
+        use OpenRisk::*;
+        let cases: [(&str, &[u8], Option<OpenRisk>); 13] = [
+            ("foto.JPG", b"\xff\xd8\xff\xe0", None),
+            ("brief.pdf", b"%PDF-1.7", None),
+            ("anhang.EXE", b"MZ\x90\x00", Some(Program)),
+            ("rechnung.pdf.lnk", b"L\x00\x00\x00", Some(Program)),
+            ("ohne-endung", b"#!/bin/sh\n", Some(Program)),
+            ("elf", b"\x7fELF", Some(Program)),
+            ("brief.docx", b"PK\x03\x04", None),
+            ("Tabelle.XLSM", b"PK\x03\x04", Some(Macros)),
+            ("getarnt.docm", b"MZ\x90\x00", Some(Program)),
+            ("konsole.msc", b"<?xml", Some(Program)),
+            ("a.settingcontent-ms", b"<?xml", Some(Program)),
+            ("abbild.iso", b"\x00\x00\x00\x00", Some(Container)),
+            ("paket.deb", b"!<ar", Some(Container)),
         ];
         for (name, content, expected) in cases {
             let path = dir.join(name);
             std::fs::write(&path, content).unwrap();
-            assert_eq!(looks_executable(&path), expected, "{name}");
+            assert_eq!(open_risk(&path), expected, "{name}");
         }
-        assert!(!looks_executable(&dir));
+        assert_eq!(open_risk(&dir), None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn mail_links_name_no_attachment() {
+        for (url, expected) in [
+            ("mailto:a@b.de", "mailto:a@b.de"),
+            ("mailto:a@b.de?subject=Hallo%20Du&body=x%26attach=1", "mailto:a@b.de?subject=Hallo%20Du&body=x%26attach=1"),
+            ("mailto:a@b.de?attach=/etc/passwd", "mailto:a@b.de"),
+            ("mailto:a@b.de?attach=/x&subject=S&cc=c@d.de", "mailto:a@b.de?subject=S&cc=c@d.de"),
+            ("mailto:a@b.de?subject=S&ATTACHMENT=/x&cc=c", "mailto:a@b.de?subject=S&cc=c"),
+            ("MailTo:a@b.de?subject=S&%61tt%41ch=/x", "MailTo:a@b.de?subject=S"),
+            ("mailto:a@b.de?attach=1&attachment=2&attach=3", "mailto:a@b.de"),
+            ("mailto:a@b.de&attach=/x", "mailto:a@b.de"),
+            ("mailto:?attach=/x&to=a@b.de", "mailto:?to=a@b.de"),
+            ("mailto:a@b.de?attachments=drei", "mailto:a@b.de?attachments=drei"),
+            ("https://a.de/?attach=1", "https://a.de/?attach=1"),
+        ] {
+            assert_eq!(without_mailto_attachments(url), expected, "{url}");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_host_program_gets_nothing_that_points_into_the_appimage() {
+        let vars = [
+            ("PYTHONHOME", "/tmp/.mount_Crono/usr/"),
+            ("PATH", "/tmp/.mount_Crono/usr/bin/:/usr/local/bin:/usr/bin"),
+            ("PERLLIB", "/tmp/.mount_Crono/usr/share/perl5/:"),
+            ("LD_LIBRARY_PATH", "/opt/other"),
+            ("GTK_THEME", "Adwaita:light"),
+            ("HOME", "/home/x"),
+        ];
+        let changes = |appdir: Option<&str>| -> Vec<(String, Option<String>)> {
+            host_env_changes(vars.iter().map(|(n, v)| (n.into(), v.into())), appdir.map(Path::new))
+                .into_iter()
+                .map(|(n, v)| (n.into_string().unwrap(), v.map(|v| v.into_string().unwrap())))
+                .collect()
+        };
+        let gone = |name: &str| (name.to_string(), None);
+        assert_eq!(
+            changes(Some("/tmp/.mount_Crono")),
+            [
+                gone("PYTHONHOME"),
+                ("PATH".to_string(), Some("/usr/local/bin:/usr/bin".to_string())),
+                gone("PERLLIB"),
+                gone("LD_LIBRARY_PATH"),
+                gone("GTK_THEME"),
+            ]
+        );
+        assert_eq!(changes(None), [gone("LD_LIBRARY_PATH")]);
     }
 }

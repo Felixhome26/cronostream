@@ -1,3 +1,4 @@
+import { foldForSearch } from "../../utils/searchText";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { t, timestampSourceLabel, tn } from "../../i18n";
 import { listItems } from "../../types";
@@ -171,11 +172,11 @@ export default function AiFileSelectStep({ restrictToIds, onNext }: Props) {
 
   const filtered = useMemo(() => {
     if (rangeInvalid) return [];
-    const needle = filterText.trim().toLowerCase();
+    const needle = foldForSearch(filterText.trim());
     return sorted.filter((item) => {
       if (hideAiDated && item.timestamp_source === "ai") return false;
       if (onlyUncertain && !UNCERTAIN_SOURCES.has(item.timestamp_source)) return false;
-      if (needle && !displayName(item).toLowerCase().includes(needle) && !item.original_filename.toLowerCase().includes(needle)) {
+      if (needle && !foldForSearch(displayName(item)).includes(needle) && !foldForSearch(item.original_filename).includes(needle)) {
         return false;
       }
       if (rangeActive) {

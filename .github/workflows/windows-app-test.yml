@@ -1,0 +1,97 @@
+# Installs the finished CronoStream setup .exe on a real Windows machine,
+# operates the app (create a stream, add files, delete one that is in use,
+# tidy the folders, restart), uninstalls it and checks that the stream is
+# still complete. What it does step by step: scripts/e2e/windows-check.mjs.
+#
+# Builds nothing: it takes the installer of an earlier "Build Windows
+# installer" run (windows-build.yml). Those are kept for 7 days.
+#
+# Only started by hand (Actions → "Test the app on Windows" → Run workflow),
+# because every run costs Actions minutes on the private repository.
+#
+# Where to look: the run's summary page lists every step; screenshots and
+# logs are in the artifact "windows-app-test".
+#
+# Not covered, only testable by hand: dragging with the mouse (mails from
+# Outlook included), Windows' own file dialogs, sound, SmartScreen and
+# Defender warnings.
+name: Test the app on Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Number of the "Build Windows installer" run to test
+        required: true
+        default: "51297275502"
+      # No default: GitHub also puts it in when the input is sent empty, so a
+      # run could never skip the comparison.
+      sha256:
+        description: SHA-256 of its setup .exe (empty = do not compare)
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+# Never two at once; a second start waits for the first.
+concurrency:
+  group: windows-app-test
+
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Only the test scripts.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/e2e
+
+      # 24 for `node:sqlite` with a timeout, which harness.mjs uses.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Fetch the installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ inputs.build_run }}
+          EXPECTED: ${{ inputs.sha256 }}
+        run: |
+          gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --name cronostream-windows-setup --dir setup
+          exe=$(ls setup/*.exe)
+          sum=$(sha256sum < "$exe" | cut -d' ' -f1)
+          echo "$exe $sum"
+          if [ -z "$EXPECTED" ]; then
+            echo "::warning::Prüfsumme nicht verglichen: $sum"
+          elif [ "$sum" != "$EXPECTED" ]; then
+            echo "::error::Falscher Installer: $sum statt $EXPECTED"
+            exit 1
+          fi
+          mv "$exe" setup/setup.exe
+
+      - name: Install, operate, uninstall
+        timeout-minutes: 12
+        run: node scripts/e2e/windows-check.mjs --installer setup/setup.exe --report bericht
+
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -f bericht/zusammenfassung.md ]; then
+            cat bericht/zusammenfassung.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "## Test nicht gelaufen: ein Schritt davor ist gescheitert, siehe Protokoll." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Screenshots and logs, a few MB; artifacts count against the storage quota.
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-app-test
+          path: bericht
+          retention-days: 3
+          if-no-files-found: ignore

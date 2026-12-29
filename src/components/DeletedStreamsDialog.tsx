@@ -6,6 +6,7 @@ import { t, tn } from "../i18n";
 import { useWindowKeydown } from "../hooks/useWindowKeydown";
 import type { DeletedStream, RestoreProgress, RestoreReport } from "../types";
 import { formatDateTime } from "../utils/datetime";
+import ProgressStatus from "./ProgressStatus";
 
 interface DeletedStreamsDialogProps {
   onClose: () => void;
@@ -164,9 +165,7 @@ export default function DeletedStreamsDialog({
               disabled={busy}
             />
             {progress && (
-              <p className="modal-card__hint">
-                {progress.done} / {progress.total} {progress.current && `– ${progress.current}`}
-              </p>
+              <ProgressStatus text={`${progress.done} / ${progress.total}`} current={progress.current ?? ""} />
             )}
             <div className="modal-card__actions">
               <button className="btn--text" onClick={() => setRestoring(null)} disabled={busy}>

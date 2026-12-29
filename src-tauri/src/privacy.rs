@@ -14,10 +14,12 @@
 //! Whether the private files are showing is deliberately not stored at all.
 //! It sits on `CurrentProject`, so every opened project starts hidden.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use argon2::password_hash::rand_core::OsRng;
+use argon2::password_hash::rand_core::{OsRng, RngCore};
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
 use rusqlite::{params, Connection};
@@ -121,6 +123,15 @@ pub fn hidden_ids(current: &CurrentProject, surface: Surface) -> Result<Option<H
     Ok(Some(private_ids(&current.conn, &marker)?))
 }
 
+/// Refuses to hand out what is inside a file that search and the file lists
+/// leave out right now, as if there were no such file.
+pub fn ensure_visible(current: &CurrentProject, id: &str) -> Result<(), String> {
+    match hidden_ids(current, Surface::Views)? {
+        Some(hidden) if hidden.contains(id) => Err(crate::i18n::tr("Eintrag nicht gefunden.").to_string()),
+        _ => Ok(()),
+    }
+}
+
 /// Takes hidden ids out of a list a command was handed. The lists those ids
 /// come from are already filtered, so this only catches a selection made
 /// before the files were hidden.
@@ -160,12 +171,9 @@ fn secret_matches(stored_hash: &str, secret: &str) -> bool {
 /// 64 random bits as `XXXX-XXXX-XXXX-XXXX`: long enough not to be guessed
 /// behind the wait after a wrong try, short enough to copy onto paper.
 fn generate_recovery_code() -> String {
-    let hex = uuid::Uuid::new_v4().simple().to_string().to_uppercase();
-    hex.as_bytes()[..16]
-        .chunks(4)
-        .map(|group| String::from_utf8_lossy(group).into_owned())
-        .collect::<Vec<_>>()
-        .join("-")
+    let mut bytes = [0u8; 8];
+    OsRng.fill_bytes(&mut bytes);
+    bytes.chunks(2).map(|pair| format!("{:02X}{:02X}", pair[0], pair[1])).collect::<Vec<_>>().join("-")
 }
 
 /// So a code typed from paper counts however it was spaced or cased.
@@ -217,11 +225,17 @@ fn validate_auto_hide(minutes: u32) -> Result<(), String> {
     Ok(())
 }
 
+/// Wrong tries in a row per stream, counted for as long as the app runs:
+/// closing the stream and opening it again does not start over.
+static FAILED_TRIES: Mutex<BTreeMap<PathBuf, u32>> = Mutex::new(BTreeMap::new());
+
 /// Checks a secret against the stored hash without holding the state lock:
 /// the hash is slow on purpose, and the wait after a wrong try must not stall
 /// the rest of the app. The wait grows with each failure in a row and is what
-/// makes trying passwords by hand pointless.
+/// makes trying passwords pointless — so tries wait for one another, instead
+/// of all being answered at once when they come at once.
 fn check_secret(app: &AppHandle, hash_key: &str, secret: &str, wrong_message: &'static str) -> Result<(), String> {
+    let mut failed_tries = FAILED_TRIES.lock().unwrap_or_else(PoisonError::into_inner);
     let state = app.state::<AppStateHandle>();
     let (project_path, stored_hash) = {
         let guard = state.lock().map_err(|e| e.to_string())?;
@@ -229,18 +243,14 @@ fn check_secret(app: &AppHandle, hash_key: &str, secret: &str, wrong_message: &'
         (current.path.clone(), settings::get(&current.conn, hash_key)?)
     };
     let stored_hash = stored_hash.ok_or(crate::i18n::tr("Der Privatmodus ist nicht eingerichtet."))?;
-    let matches = secret_matches(&stored_hash, secret);
-
-    let failures = {
-        let mut guard = lock_project(&state, &project_path)?;
-        let current = guard.current_project.as_mut().ok_or(crate::i18n::no_stream_open())?;
-        current.privacy.failed_attempts = if matches { 0 } else { current.privacy.failed_attempts + 1 };
-        current.privacy.failed_attempts
-    };
-    if matches {
-        return Ok(());
+    if secret_matches(&stored_hash, secret) {
+        failed_tries.remove(&project_path);
+        // The stream may have been closed while the hash was computed.
+        return lock_project(&state, &project_path).map(|_| ());
     }
-    std::thread::sleep(Duration::from_secs(u64::from(failures.min(MAX_FAILURE_DELAY_SECONDS))));
+    let failures = failed_tries.entry(project_path).or_default();
+    *failures = failures.saturating_add(1);
+    std::thread::sleep(Duration::from_secs(u64::from((*failures).min(MAX_FAILURE_DELAY_SECONDS))));
     Err(crate::i18n::tr(wrong_message).to_string())
 }
 
@@ -630,5 +640,18 @@ mod tests {
         assert!(validate_shortcut("Shift+P").is_err());
         assert!(validate_shortcut("P").is_err());
         assert!(validate_shortcut("Ctrl+").is_err());
+    }
+
+    #[test]
+    fn what_is_in_a_hidden_file_is_not_handed_out() {
+        let mut current = project();
+        configure(&current, SCOPE_VIEWS);
+        assert!(ensure_visible(&current, "a").is_err());
+        assert!(ensure_visible(&current, "b").is_ok());
+        current.privacy.revealed = true;
+        assert!(ensure_visible(&current, "a").is_ok());
+        current.privacy.revealed = false;
+        settings::set(&current.conn, SCOPE_KEY, SCOPE_TIMELINE).unwrap();
+        assert!(ensure_visible(&current, "a").is_ok(), "search and lists show it with this choice");
     }
 }

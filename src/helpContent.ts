@@ -158,7 +158,8 @@ export const HELP_TOPICS = [
   { id: "verw-ersetzen", category: "verwalten", related: ["verw-pfadliste", "log-rueckgaengig"] },
   { id: "verw-papierkorb", category: "verwalten", quickStart: true, related: ["faq-entfernen", "log-endgueltig"] },
   { id: "verw-duplikate", category: "verwalten", related: ["faq-duplikate", "set-allgemein"] },
-  { id: "verw-sicherung", category: "verwalten", related: ["faq-sicherung", "faq-mitnehmen", "verw-archiv"] },
+  { id: "verw-ordner", category: "verwalten", related: ["verw-sicherung", "verw-archiv"] },
+  { id: "verw-sicherung", category: "verwalten", related: ["faq-sicherung", "faq-mitnehmen", "verw-archiv", "verw-ordner"] },
   { id: "verw-archiv", category: "verwalten", related: ["verw-sicherung", "verw-duplikate"] },
 
   // Protokoll

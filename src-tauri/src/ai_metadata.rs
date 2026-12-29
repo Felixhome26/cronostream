@@ -215,17 +215,33 @@ fn build_export_content(items: &[AiExportCandidate], extra_instructions: Option<
     Ok(format!("{intro}{extra_block}\n\n{EXPORT_PROMPT_OUTPUT_SPEC}\n\n{reason_language}\n\n```json\n{data}\n```\n"))
 }
 
+/// Asks where to and writes the export there. The dialog is opened here, so
+/// the page can only ever write to a place the user has just picked. False if
+/// they cancelled.
+///
 /// `async` + `spawn_blocking`: `fetch_candidates` reads EXIF per file,
 /// real I/O that must not sit on the IPC thread for a large batch.
 #[tauri::command]
 pub async fn export_ai_metadata(
     app: AppHandle,
+    window: tauri::WebviewWindow,
     ids: Vec<String>,
-    dest_path: String,
     extra_instructions: Option<String>,
     operation_id: String,
-) -> Result<usize, String> {
+) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
     tauri::async_runtime::spawn_blocking(move || {
+        let stamp = chrono::Local::now().format("%Y-%m-%dT%H-%M-%S").to_string();
+        let picked = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_file_name(crate::trf!("cronostream-ki-metadaten-export_{stamp}.txt", stamp = stamp))
+            .add_filter("Text", &["txt"])
+            .blocking_save_file();
+        let Some(picked) = picked else { return Ok(false) };
+        let dest_path = picked.into_path().map_err(|e| e.to_string())?;
+
         let state = app.state::<AppStateHandle>();
         let ids = crate::privacy::without_hidden(&state, ids, crate::privacy::Surface::Everywhere)?;
         let guard = state.lock().map_err(|e| e.to_string())?;
@@ -234,7 +250,7 @@ pub async fn export_ai_metadata(
         let items = fetch_candidates(&current.conn, &ids, &app, &operation_id)?;
         let content = build_export_content(&items, extra_instructions.as_deref(), false)?;
         std::fs::write(&dest_path, content).map_err(|e| crate::trf!("Konnte Export-Datei nicht schreiben: {e}", e = e))?;
-        Ok(items.len())
+        Ok(true)
     })
     .await
     .map_err(|e| crate::trf!("Hintergrund-Aufgabe fehlgeschlagen: {e}", e = e))?
@@ -384,11 +400,13 @@ fn parse_suggestions(conn: &Connection, content: &str) -> Result<Vec<ParsedSugge
         .into_iter()
         .map(|raw| {
             let known_item = known.get(&raw.id);
-            let timestamp_valid = chrono::DateTime::parse_from_rfc3339(&raw.suggested_timestamp).is_ok();
-            let (valid, error) = match (known_item, timestamp_valid) {
+            // The same check as when applying: a date refused there would hold
+            // back every other suggestion.
+            let date_check = crate::timeline_commands::ensure_date_allowed(conn, &raw.suggested_timestamp);
+            let (valid, error) = match (known_item, date_check) {
                 (None, _) => (false, Some(crate::i18n::tr("Unbekannte ID – Datei nicht im Stream gefunden.").to_string())),
-                (Some(_), false) => (false, Some(crate::i18n::tr("Ungültiges Datum.").to_string())),
-                (Some(_), true) => (true, None),
+                (Some(_), Err(reason)) => (false, Some(reason)),
+                (Some(_), Ok(())) => (true, None),
             };
             ParsedSuggestion {
                 id: raw.id,
@@ -407,21 +425,6 @@ fn parse_suggestions(conn: &Connection, content: &str) -> Result<Vec<ParsedSugge
             }
         })
         .collect())
-}
-
-/// Common file-based path: the AI chat produced (or the user saved its
-/// reply as) an actual file — .json is recommended, but since the content
-/// is sniffed rather than trusted-by-extension, .txt/.md round-trip fine
-/// too, as do files with no extension at all.
-#[tauri::command(async)]
-pub fn parse_ai_metadata_import(
-    state: State<AppStateHandle>,
-    file_path: String,
-) -> Result<Vec<ParsedSuggestion>, String> {
-    let content = std::fs::read_to_string(&file_path).map_err(|e| crate::trf!("Konnte Datei nicht lesen: {e}", e = e))?;
-    let guard = state.lock().map_err(|e| e.to_string())?;
-    let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
-    parse_suggestions(&current.conn, &content)
 }
 
 /// Fallback for chat tools that only ever write the reply into the

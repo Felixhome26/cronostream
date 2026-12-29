@@ -16,3 +16,4 @@
 @import "./styles/help-and-dates.css"; /* Help center and the date input. */
 @import "./styles/life-phases.css"; /* Life phases dialog. */
 @import "./styles/start-extras.css"; /* Support link and the start screen toolbar. */
+@import "./styles/small-windows.css"; /* Adjustments of all areas for small windows; stays last. */

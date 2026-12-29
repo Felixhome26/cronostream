@@ -1,3 +1,6 @@
+import { deletionMessage } from "../../utils/deletionMessage";
+import type { Removal } from "../../types";
+import { hasUnreadableName } from "../../utils/searchText";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "../../busy";
 import type { DirEntryInfo, DirListing, FileKind } from "../../types";
@@ -6,7 +9,7 @@ import type { PathCollection } from "../../hooks/useCollection";
 import { t, tCount, tn } from "../../i18n";
 import { useFileDragOut } from "../../hooks/useFileDragOut";
 import { useEmailHeaders } from "../../hooks/useEmailHeaders";
-import { useToast } from "../../ToastContext";
+import { useToast, useViewToast } from "../../ToastContext";
 import { useConfirm } from "../../ConfirmContext";
 import { useProgress } from "../../ProgressContext";
 import { formatDateTime } from "../../utils/datetime";
@@ -107,7 +110,8 @@ function iconForEntry(entry: { kind: FileKind | null; name: string }): string {
 }
 
 function formatDate(iso: string | null): string {
-  return formatDateTime(iso) ?? "–";
+  // Keeps "Uhr"/"PM"/"h" on the line of its time in the narrow preview.
+  return formatDateTime(iso)?.replace(/ (?=\S+$)/, "\u00a0") ?? "–";
 }
 
 function formatSize(bytes: number | null): string {
@@ -266,6 +270,7 @@ export default function FileTileGrid({
   deleteFilesOnRemove = false,
 }: Props) {
   const showToast = useToast();
+  const showHint = useViewToast();
   const confirm = useConfirm();
   const { startOperation, finishOperation } = useProgress();
   const removeMode = markMode === "remove";
@@ -426,7 +431,7 @@ export default function FileTileGrid({
       if (selectionHintShown.current || selectionHintShownThisSession) return;
       selectionHintShown.current = true;
       selectionHintShownThisSession = true;
-      showToast(t("browser.selectionHint"), {
+      showHint(t("browser.selectionHint"), {
         durationMs: 8000,
         action: {
           label: t("browser.dontShowAgain"),
@@ -906,7 +911,7 @@ export default function FileTileGrid({
       return;
     }
     if (!entry.can_add) {
-      showToast(t("browser.notAddable"));
+      showToast(t(hasUnreadableName(entry.name) ? "browser.unreadableName" : "browser.notAddable"));
       return;
     }
     if (isMarked(entry.path)) {
@@ -933,9 +938,14 @@ export default function FileTileGrid({
     const operationId = crypto.randomUUID();
     startOperation({ id: operationId, label: t("browser.removedToast"), total: paths.length });
     try {
-      await invoke("remove_items_by_source_paths", { paths, operationId });
+      const { kept } = await invoke<Removal>("remove_items_by_source_paths", { paths, operationId });
       collection.remove(paths);
-      onRemoved(paths, `${t(deleteFilesOnRemove ? "viewer.removedDeletedToast" : "browser.removedToast")} (${paths.length})`);
+      onRemoved(
+        paths,
+        deleteFilesOnRemove
+          ? deletionMessage("viewer.removedDeletedToast", paths.length - kept, paths.length)
+          : `${t("browser.removedToast")} (${paths.length})`,
+      );
     } finally {
       setActionBusy(false);
       finishOperation(operationId);
@@ -1493,7 +1503,7 @@ export default function FileTileGrid({
                 </dl>
               )
             )}
-            {!previewEntry.can_add && <p className="file-preview-panel__hint">{t("browser.notAddable")}</p>}
+            {!previewEntry.can_add && <p className="file-preview-panel__hint">{t(hasUnreadableName(previewEntry.name) ? "browser.unreadableName" : "browser.notAddable")}</p>}
           </div>
         )}
       </div>

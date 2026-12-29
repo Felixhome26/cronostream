@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { hasUnreadableName } from "../../utils/searchText";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "../../busy";
 import { listen } from "@tauri-apps/api/event";
-import { t, tn } from "../../i18n";
+import { currentLanguage, t, tf, tn } from "../../i18n";
 import { useToast } from "../../ToastContext";
 import type {
   DiskSearchDonePayload,
   DiskSearchDateField,
-  DiskSearchHit,
-  DiskSearchIndexMode,
+  DiskSearchHitsPayload,
   DiskSearchParamsInput,
   DiskSearchProgressPayload,
   DirEntryInfo,
@@ -19,6 +19,9 @@ import FileTileGrid from "./FileTileGrid";
 import type { PathCollection } from "../../hooks/useCollection";
 import { SearchHistoryField, useSearchHistory } from "../SearchHistory";
 import { formatDay } from "../../utils/phases";
+import { formatRecentDateTime } from "../../utils/datetime";
+import { formatEta } from "../../utils/eta";
+import ProgressStatus from "../ProgressStatus";
 
 const ALL_KINDS: FileKind[] = ["image", "video", "audio", "document", "email", "other"];
 
@@ -30,13 +33,6 @@ const KIND_ICON: Record<FileKind, string> = {
   email: "✉️",
   other: "❓",
 };
-
-function formatEta(seconds: number | null): string | null {
-  if (seconds == null) return null;
-  const total = Math.round(seconds);
-  if (total < 60) return `${total}s`;
-  return `${Math.floor(total / 60)}min ${total % 60}s`;
-}
 
 type SizeUnit = "kb" | "mb" | "gb";
 
@@ -55,8 +51,7 @@ function sizeToBytes(value: string, unit: SizeUnit): number | null {
 /// One disk search as the app-wide history keeps it: the folder and every
 /// filter, so taking an entry repeats exactly that search. Key order is
 /// fixed and `kinds` follows `ALL_KINDS`' order (see `useSearchHistory`'s
-/// `record`). "Aus dem Index laden" is left out on purpose — whether an
-/// index exists is a fact about the folder now, not about the old search.
+/// `record`).
 interface DiskSearch {
   q: string;
   root: string;
@@ -143,8 +138,10 @@ interface Props {
 /// im Projekt), mit Filtern (Zeitraum/Typ/Größe/Unterordnern) und
 /// Dubletten-Abgleich gegen das Projekt. Läuft komplett über `search_disk`
 /// im Hintergrund (s. `disk_search.rs`) — diese Komponente spiegelt nur
-/// Fortschritt/Ergebnis und zeigt Treffer in derselben Kachelansicht wie
-/// die Übersicht (`FileTileGrid`).
+/// Fortschritt/Ergebnis und zeigt Treffer, sobald sie gefunden sind, in
+/// derselben Kachelansicht wie die Übersicht (`FileTileGrid`). Ein schon
+/// eingelesener Ordner wird aus dem Index beantwortet; wann er eingelesen
+/// wurde, steht dabei, und „Neu einlesen“ liest die Festplatte.
 export default function DiskSearchTab({
   collection,
   currentPath,
@@ -194,58 +191,44 @@ export default function DiskSearchTab({
   const [hideAlreadyInProject, setHideAlreadyInProject] = useState(false);
   const [verifyDuplicateContent, setVerifyDuplicateContent] = useState(false);
 
-  // Whether `currentPath` has ever been indexed before — drives whether
-  // "Aus dem Index laden" can be switched on at all. Re-checked whenever
-  // the folder changes, and set to true immediately after a search that
-  // actually completes (it leaves an index behind either way, see
-  // `get_or_build_index`), so the toggle becomes available right after the
-  // very first search without waiting on a fresh folder-change check.
-  const [indexExists, setIndexExists] = useState(false);
-  const [useCache, setUseCache] = useState(false);
+  /// When the listing was read (Unix seconds) that a search in `currentPath`
+  /// would be answered from; `null` = the disk would be read.
+  const [indexedAt, setIndexedAt] = useState<number | null>(null);
 
   const [taskId, setTaskId] = useState<string | null>(null);
-  const [searching, setSearching] = useState(false);
   const [progress, setProgress] = useState<DiskSearchProgressPayload | null>(null);
-  const [hits, setHits] = useState<DiskSearchHit[] | null>(null);
-  const [withinResultsDuplicatesRemoved, setWithinResultsDuplicatesRemoved] = useState(0);
-  const [alreadyInProjectHidden, setAlreadyInProjectHidden] = useState(0);
+  /// The hits so far of the running or last search, in the order found.
+  const [results, setResults] = useState<{ taskId: string; root: string; hits: DirEntryInfo[] } | null>(null);
+  /// How the last search ended; `null` while one runs.
+  const [outcome, setOutcome] = useState<DiskSearchDonePayload | null>(null);
+  const searching = taskId !== null;
 
+  // Asked again after every search, which may have read the folder.
   useEffect(() => {
-    if (!currentPath) {
-      setIndexExists(false);
-      setUseCache(false);
-      return;
-    }
-    let cancelled = false;
-    invoke<boolean>("has_disk_search_index", { rootPath: currentPath })
-      .then((exists) => {
-        if (cancelled) return;
-        setIndexExists(exists);
-        if (!exists) setUseCache(false);
+    if (!currentPath || searching) return;
+    let stale = false;
+    setIndexedAt(null);
+    invoke<number | null>("disk_search_indexed_at", { rootPath: currentPath })
+      .then((at) => {
+        if (!stale) setIndexedAt(at);
       })
-      .catch(() => {
-        if (!cancelled) {
-          setIndexExists(false);
-          setUseCache(false);
-        }
-      });
+      .catch(() => {});
     return () => {
-      cancelled = true;
+      stale = true;
     };
-  }, [currentPath]);
+  }, [currentPath, searching]);
 
-  // Holds the active search's unlisten functions so they can be torn down
-  // either when its done-event arrives or when the component unmounts
-  // mid-search — kept in refs rather than effect-local closures because
-  // they must survive across the `runSearch`/listener lifetime, which is
-  // not tied to a single render.
-  const unlistenProgressRef = useRef<(() => void) | null>(null);
-  const unlistenDoneRef = useRef<(() => void) | null>(null);
+  /// Ends the listening for the running search. A ref, not effect-local: it
+  /// outlives the render that started the search.
+  const stopListeningRef = useRef<(() => void) | null>(null);
+  const runningTaskRef = useRef<string | null>(null);
 
+  // Leaving the tab discards the results, so a search still running stops
+  // instead of reading on unseen.
   useEffect(() => {
     return () => {
-      unlistenProgressRef.current?.();
-      unlistenDoneRef.current?.();
+      stopListeningRef.current?.();
+      if (runningTaskRef.current) invoke("cancel_disk_search", { taskId: runningTaskRef.current }).catch(() => {});
     };
   }, []);
 
@@ -304,8 +287,8 @@ export default function DiskSearchTab({
     if (pendingRunRoot !== null && currentPath !== pendingRunRoot) setPendingRunRoot(null);
   }, [currentPath, pendingRunRoot]);
 
-  async function runSearch() {
-    if (!currentPath || searching) return;
+  async function runSearch(reindex = false) {
+    if (!currentPath || runningTaskRef.current) return;
     setFiltersCollapsed(true);
     history.record({
       q: searchTerm.trim(),
@@ -322,7 +305,6 @@ export default function DiskSearchTab({
       hideInProject: hideAlreadyInProject,
       verify: verifyDuplicateContent,
     });
-    const indexMode: DiskSearchIndexMode = useCache && indexExists ? "use_cache" : "reindex";
     const params: DiskSearchParamsInput = {
       rootPath: currentPath,
       includeSubfolders,
@@ -336,7 +318,7 @@ export default function DiskSearchTab({
       dedupeWithinResults,
       hideAlreadyInProject,
       verifyDuplicateContent,
-      indexMode,
+      reindex,
     };
 
     // Generated here, not read back from the command's return value: a
@@ -346,52 +328,77 @@ export default function DiskSearchTab({
     // UI stuck in "searching" forever — confirmed 2026-10-13 with a
     // 117-file folder. Subscribing first guarantees nothing can be missed.
     const newTaskId = crypto.randomUUID();
-    setSearching(true);
-    setProgress(null);
-    setHits(null);
-    setWithinResultsDuplicatesRemoved(0);
-    setAlreadyInProjectHidden(0);
+    runningTaskRef.current = newTaskId;
     setTaskId(newTaskId);
+    setProgress(null);
+    setOutcome(null);
+    setResults({ taskId: newTaskId, root: currentPath, hits: [] });
 
-    unlistenProgressRef.current = await listen<DiskSearchProgressPayload>("disk-search-progress", (event) => {
-      if (event.payload.task_id !== newTaskId) return;
-      setProgress(event.payload);
-    });
-    unlistenDoneRef.current = await listen<DiskSearchDonePayload>("disk-search-done", (event) => {
-      if (event.payload.task_id !== newTaskId) return;
-      unlistenProgressRef.current?.();
-      unlistenDoneRef.current?.();
-      unlistenProgressRef.current = null;
-      unlistenDoneRef.current = null;
-      setSearching(false);
+    // Hits are gathered for a moment before they are drawn: from the index
+    // they arrive faster than the grid could follow one by one.
+    let arrived: DirEntryInfo[] = [];
+    let drawTimer: number | null = null;
+    const draw = () => {
+      if (drawTimer !== null) window.clearTimeout(drawTimer);
+      drawTimer = null;
+      if (arrived.length === 0) return;
+      const more = arrived;
+      arrived = [];
+      setResults((prev) => (prev?.taskId === newTaskId ? { ...prev, hits: prev.hits.concat(more) } : prev));
+    };
+
+    const unlisten: (() => void)[] = [];
+    const finish = () => {
+      stopListeningRef.current?.();
+      stopListeningRef.current = null;
+      runningTaskRef.current = null;
       setTaskId(null);
       setProgress(null);
-      setHits(event.payload.hits);
-      setWithinResultsDuplicatesRemoved(event.payload.within_results_duplicates_removed);
-      setAlreadyInProjectHidden(event.payload.already_in_project_hidden);
-      if (event.payload.error) {
-        showToast(`${t("diskSearch.errorToastPrefix")} ${event.payload.error}`);
-      } else if (event.payload.cancelled) {
-        showToast(t("diskSearch.cancelledToast"));
-      } else {
-        showToast(tn(event.payload.hits.length, "diskSearch.doneToastSuffix"));
-        // A completed, non-cancelled search always leaves an index behind
-        // for this root — either it already existed (cache hit) or the
-        // walk just built and saved one — so the toggle becomes available
-        // immediately, without waiting on the folder-change check.
-        setIndexExists(true);
-      }
-    });
+    };
+    let stopped = false;
+    stopListeningRef.current = () => {
+      stopped = true;
+      if (drawTimer !== null) window.clearTimeout(drawTimer);
+      unlisten.forEach((off) => off());
+    };
 
     try {
+      unlisten.push(
+        await listen<DiskSearchHitsPayload>("disk-search-hits", (event) => {
+          if (event.payload.task_id !== newTaskId) return;
+          // The same shape the folder browser speaks. Every hit is offered
+          // as addable: `add_items` itself reports a skip reason per file.
+          for (const hit of event.payload.hits) arrived.push({ ...hit, is_dir: false, can_add: !hasUnreadableName(hit.name), rotation: 0 });
+          drawTimer ??= window.setTimeout(draw, 150);
+        }),
+        await listen<DiskSearchProgressPayload>("disk-search-progress", (event) => {
+          if (event.payload.task_id === newTaskId) setProgress(event.payload);
+        }),
+        await listen<DiskSearchDonePayload>("disk-search-done", (event) => {
+          const done = event.payload;
+          if (done.task_id !== newTaskId) return;
+          draw();
+          finish();
+          setOutcome(done);
+          if (done.error) {
+            showToast(`${t("diskSearch.errorToastPrefix")} ${done.error}`);
+          } else if (done.cancelled) {
+            showToast(t("diskSearch.cancelledToast"));
+          } else if (done.stopped_after !== null) {
+            showToast(tf("diskSearch.stoppedAfter", { count: new Intl.NumberFormat(currentLanguage()).format(done.stopped_after) }));
+          } else {
+            showToast(tn(done.hit_count, "diskSearch.doneToastSuffix"));
+          }
+        }),
+      );
+      // The tab was left while the listeners were being set up.
+      if (stopped) {
+        unlisten.forEach((off) => off());
+        return;
+      }
       await invoke("search_disk", { taskId: newTaskId, params });
     } catch (e) {
-      unlistenProgressRef.current?.();
-      unlistenDoneRef.current?.();
-      unlistenProgressRef.current = null;
-      unlistenDoneRef.current = null;
-      setSearching(false);
-      setTaskId(null);
+      finish();
       showToast(`${t("diskSearch.errorToastPrefix")} ${String(e)}`);
     }
   }
@@ -405,58 +412,56 @@ export default function DiskSearchTab({
     }
   }
 
-  const percent = progress && progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0;
+  const percent = progress && progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : null;
   const etaText = formatEta(progress?.estimated_seconds_remaining ?? null);
-  const phaseLabel =
-    progress?.phase === "counting"
-      ? t("diskSearch.phaseCounting")
-      : progress?.phase === "deduping_results"
-        ? t("diskSearch.phaseDedupingResults")
-        : progress?.phase === "checking_against_project"
-          ? t("diskSearch.phaseCheckingAgainstProject")
-          : t("diskSearch.phaseScanning");
-  // During "counting" there's no total yet (that's what it's finding out —
-  // see `disk_search::count_entries`), so it's shown as a running count
-  // instead of "done/total"; the ETA is always empty here too, since
-  // `estimated_seconds_remaining` needs a total to project from.
-  const progressText = searching
-    ? `${phaseLabel}${
+  // A folder read for the first time has no total, so a running count stands
+  // in for the percentage.
+  const progressStatus = searching ? (
+    <ProgressStatus
+      text={
         progress
-          ? progress.phase === "counting"
-            ? `: ${tn(progress.done, "diskSearch.countingFoundSuffix")}`
-            : `: ${progress.current_action} (${progress.done}/${progress.total})`
-          : "…"
-      }${etaText ? ` — ${t("diskSearch.etaSuffix")} ${etaText}` : ""}`
-    : null;
-  const hiddenParts = [
-    withinResultsDuplicatesRemoved > 0 ? tn(withinResultsDuplicatesRemoved, "diskSearch.duplicatesRemovedSuffix") : null,
-    alreadyInProjectHidden > 0 ? tn(alreadyInProjectHidden, "diskSearch.alreadyInProjectHiddenSuffix") : null,
-  ].filter((part): part is string => part !== null);
-  const resultsText = hits
-    ? `${tn(hits.length, "diskSearch.resultsCount")}${hiddenParts.length > 0 ? ` (${hiddenParts.join(", ")})` : ""}`
-    : null;
-
-  // `FileTileGrid` expects the same shape the folder browser already
-  // speaks (`DirEntryInfo`) — search hits are always files, and "can this
-  // be added" is left to `add_items` itself to decide (it already reports
-  // a skip reason per file), so every hit is offered as addable here.
-  // Duplicates never arrive here in the first place when `hideDuplicates`
-  // was on — the backend removes them before this event is even sent.
-  const gridEntries: DirEntryInfo[] = useMemo(
-    () =>
-      (hits ?? []).map((hit) => ({
-        name: hit.name,
-        path: hit.path,
-        is_dir: false,
-        kind: hit.kind,
-        can_add: true,
-        size: hit.size,
-        fs_created_at: hit.fs_created_at,
-        fs_modified_at: hit.fs_modified_at,
-        rotation: 0,
-      })),
-    [hits],
+          ? `${progress.total > 0 ? `${progress.done} / ${progress.total}` : tn(progress.done, "diskSearch.filesReadSuffix")} · ${tn(progress.hits, "diskSearch.resultsCount")}`
+          : `${t("diskSearch.phaseScanning")}…`
+      }
+      eta={etaText && `${t("diskSearch.etaSuffix")} ${etaText}`}
+      current={progress?.current_action ?? ""}
+    />
+  ) : null;
+  const progressFill = {
+    className: percent === null ? " disk-search__fill--open" : "",
+    style: { width: `${percent ?? 100}%` },
+  };
+  const notes = outcome
+    ? [
+        outcome.within_results_duplicates_removed > 0
+          ? tn(outcome.within_results_duplicates_removed, "diskSearch.duplicatesRemovedSuffix")
+          : null,
+        outcome.already_in_project_hidden > 0
+          ? tn(outcome.already_in_project_hidden, "diskSearch.alreadyInProjectHiddenSuffix")
+          : null,
+        outcome.unreadable_folders > 0 ? tn(outcome.unreadable_folders, "diskSearch.unreadableFoldersSuffix") : null,
+      ].filter((note) => note !== null)
+    : [];
+  const indexedAtText = (at: number) => tf("diskSearch.indexedAt", { when: formatRecentDateTime(at * 1000) });
+  const fromIndex = outcome?.indexed_at ?? null;
+  const resultsLine =
+    outcome && tn(outcome.hit_count, "diskSearch.resultsCount") + (notes.length > 0 ? ` (${notes.join(", ")})` : "");
+  const resultsStatus = resultsLine && (
+    <div className="progress-status">
+      <div className="progress-status__line">
+        <span className="progress-status__text" title={resultsLine}>
+          {resultsLine}
+        </span>
+      </div>
+      {fromIndex !== null && <span className="progress-status__current">{indexedAtText(fromIndex)}</span>}
+    </div>
   );
+  const reindexButton = (
+    <button type="button" className="btn" onClick={() => void runSearch(true)}>
+      {t("diskSearch.reindexButton")}
+    </button>
+  );
+  const gridEntries = results?.hits ?? [];
 
   // One `FileTileGrid` instance for the whole component, outside the
   // collapsed/expanded split below — remounting it every time the filter
@@ -467,20 +472,26 @@ export default function DiskSearchTab({
     <>
       {filtersCollapsed ? (
         <div className="disk-search__collapsed-bar">
-          <span className="disk-search__collapsed-text">{progressText ?? resultsText ?? ""}</span>
+          {searching && (
+            <div className={"disk-search__collapsed-progress" + progressFill.className} style={progressFill.style} />
+          )}
+          <div className="disk-search__collapsed-text">{progressStatus ?? resultsStatus}</div>
           <div className="disk-search__collapsed-actions">
             {searching && (
               <button className="btn btn--danger" onClick={cancelSearch}>
                 {t("diskSearch.cancelButton")}
               </button>
             )}
+            {/* Only where the results came from; elsewhere it would read
+                a folder these results are not about. */}
+            {fromIndex !== null && results?.root === currentPath && reindexButton}
             <button type="button" className="btn--text" onClick={() => setFiltersCollapsed(false)}>
               {`▾ ${t("diskSearch.expandFilters")}`}
             </button>
           </div>
         </div>
       ) : (
-      <div className="disk-search">
+      <div className={"disk-search" + (gridEntries.length > 0 ? " disk-search--with-results" : "")}>
         <div className="disk-search__root">
           <div className="disk-search__root-path" title={currentPath ?? undefined}>
             {currentPath ?? t("diskSearch.noFolderChosen")}
@@ -494,7 +505,7 @@ export default function DiskSearchTab({
           className="disk-search__filters"
           onSubmit={(e) => {
             e.preventDefault();
-            runSearch();
+            void runSearch();
           }}
         >
           <div className="disk-search__row">
@@ -548,48 +559,58 @@ export default function DiskSearchTab({
 
           <div className="disk-search__row">
             <ToggleSwitch checked={dateRangeActive} onChange={toggleDateRangeActive} label={t("diskSearch.dateRangeActiveLabel")} />
-            <label>
+            <label className="disk-search__field">
               {t("diskSearch.dateFieldLabel")} <HelpHint text={t("diskSearch.dateFieldHint")} />
+              <select
+                value={dateField}
+                onChange={(e) => setDateField(e.target.value as DiskSearchDateField)}
+                disabled={!dateRangeActive}
+              >
+                <option value="modified">{t("diskSearch.dateFieldModified")}</option>
+                <option value="created">{t("diskSearch.dateFieldCreated")}</option>
+              </select>
             </label>
-            <select
-              value={dateField}
-              onChange={(e) => setDateField(e.target.value as DiskSearchDateField)}
-              disabled={!dateRangeActive}
-            >
-              <option value="modified">{t("diskSearch.dateFieldModified")}</option>
-              <option value="created">{t("diskSearch.dateFieldCreated")}</option>
-            </select>
-            <label>{t("diskSearch.dateFrom")}</label>
-            <input type="date" value={dateFrom} disabled={!dateRangeActive} onChange={(e) => setDateFrom(e.target.value)} />
-            <label>{t("diskSearch.dateTo")}</label>
-            <input type="date" value={dateTo} disabled={!dateRangeActive} onChange={(e) => setDateTo(e.target.value)} />
+            <label className="disk-search__field">
+              {t("diskSearch.dateFrom")}
+              <input type="date" value={dateFrom} disabled={!dateRangeActive} onChange={(e) => setDateFrom(e.target.value)} />
+            </label>
+            <label className="disk-search__field">
+              {t("diskSearch.dateTo")}
+              <input type="date" value={dateTo} disabled={!dateRangeActive} onChange={(e) => setDateTo(e.target.value)} />
+            </label>
           </div>
 
           <div className="disk-search__row">
             <label>
               {t("diskSearch.sizeLabel")} <HelpHint text={t("diskSearch.sizeHint")} />
             </label>
-            <label>{t("diskSearch.sizeMin")}</label>
-            <input
-              type="number"
-              min={0}
-              value={sizeMin}
-              onChange={(e) => setSizeMin(e.target.value)}
-              className="disk-search__size-input"
-            />
-            <label>{t("diskSearch.sizeMax")}</label>
-            <input
-              type="number"
-              min={0}
-              value={sizeMax}
-              onChange={(e) => setSizeMax(e.target.value)}
-              className="disk-search__size-input"
-            />
-            <select value={sizeUnit} onChange={(e) => setSizeUnit(e.target.value as SizeUnit)}>
-              <option value="kb">KB</option>
-              <option value="mb">MB</option>
-              <option value="gb">GB</option>
-            </select>
+            <label className="disk-search__field">
+              {t("diskSearch.sizeMin")}
+              <input
+                type="number"
+                min={0}
+                value={sizeMin}
+                onChange={(e) => setSizeMin(e.target.value)}
+                className="disk-search__size-input"
+              />
+            </label>
+            <span className="disk-search__field">
+              <label className="disk-search__field">
+                {t("diskSearch.sizeMax")}
+                <input
+                  type="number"
+                  min={0}
+                  value={sizeMax}
+                  onChange={(e) => setSizeMax(e.target.value)}
+                  className="disk-search__size-input"
+                />
+              </label>
+              <select value={sizeUnit} onChange={(e) => setSizeUnit(e.target.value as SizeUnit)}>
+                <option value="kb">KB</option>
+                <option value="mb">MB</option>
+                <option value="gb">GB</option>
+              </select>
+            </span>
           </div>
 
           <div className="disk-search__row disk-search__duplicate-row">
@@ -623,13 +644,13 @@ export default function DiskSearchTab({
             <button type="submit" className="btn btn--primary" disabled={!currentPath || searching}>
               {t("diskSearch.searchButton")}
             </button>
-            <ToggleSwitch
-              checked={useCache}
-              onChange={setUseCache}
-              disabled={!indexExists}
-              label={t("diskSearch.useCacheToggleLabel")}
-            />
-            <HelpHint text={t("diskSearch.useCacheHint")} />
+            {!searching && includeSubfolders && indexedAt !== null && (
+              <>
+                {reindexButton}
+                <span className="disk-search__indexed-at">{indexedAtText(indexedAt)}</span>
+              </>
+            )}
+            <HelpHint text={t("diskSearch.indexHint")} />
             {searching && (
               <button type="button" className="btn btn--danger" onClick={cancelSearch}>
                 {t("diskSearch.cancelButton")}
@@ -641,29 +662,30 @@ export default function DiskSearchTab({
         {searching && (
           <div className="disk-search__progress">
             <div className="progress-bar">
-              <div className="progress-bar__fill" style={{ width: `${percent}%` }} />
+              <div className={"progress-bar__fill" + progressFill.className} style={progressFill.style} />
             </div>
-            <p className="progress-bar__status">{progressText}</p>
+            {progressStatus}
           </div>
         )}
 
-        {resultsText && (
-          <div className="disk-search__results-header">
-            <span>{resultsText}</span>
-          </div>
-        )}
+        {resultsStatus && <div className="disk-search__results-header">{resultsStatus}</div>}
       </div>
       )}
 
-      {hits && (
+      {results && (
         <FileTileGrid
           collection={collection}
           onRevealInFolder={onRevealInFolder}
           entries={gridEntries}
+          entriesKey={results.taskId}
           addedPaths={addedPaths}
           onRemoved={onRemoved}
           deleteFilesOnRemove={deleteFilesOnRemove}
-          emptyMessage={t("diskSearch.noResults")}
+          emptyMessage={
+            searching
+              ? `${t("diskSearch.phaseScanning")}…`
+              : t(fromIndex !== null ? "diskSearch.noResultsIndexed" : "diskSearch.noResults")
+          }
         />
       )}
     </>

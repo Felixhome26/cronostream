@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::folder_layout::Layout;
 use crate::doc_card;
 use crate::doc_text;
 use crate::email;
@@ -325,10 +327,11 @@ pub(crate) fn quick_hash_decisions(conn: &Connection, paths: &[String]) -> HashM
 /// from an imported one would be a bug nobody notices until the previews
 /// look wrong.
 ///
-/// The year/month folders come from the item's own resolved timestamp, so
-/// the project folder stays browsable in a normal file manager. The short
-/// id prefix only prevents filename collisions within one month; it is
-/// unrelated to the item's database id.
+/// Where the copy goes and what it is called follows the stream's folder
+/// scheme (`folder_layout.rs`), from the item's own resolved timestamp, so
+/// the project folder stays browsable in a normal file manager. `own_path`
+/// is the path an existing entry already refers to. The thumbnail always
+/// lies under year/month, named by a random short id.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn copy_and_thumbnail(
     project_path: &Path,
@@ -339,6 +342,8 @@ pub(crate) fn copy_and_thumbnail(
     fs_created: &Option<String>,
     fs_modified: &Option<String>,
     video_frame_percent: f64,
+    layout: &Layout,
+    own_path: Option<&str>,
 ) -> Result<(PathBuf, Option<PathBuf>), String> {
     let original_filename = source_path
         .file_name()
@@ -347,9 +352,7 @@ pub(crate) fn copy_and_thumbnail(
     let (year, month) = year_month(resolved_timestamp);
     let short_id = Uuid::new_v4().simple().to_string()[..8].to_string();
 
-    let originals_dir = project_path.join("originals").join(&year).join(&month);
-    std::fs::create_dir_all(&originals_dir).map_err(|e| crate::trf!("Konnte Zielordner nicht anlegen: {e}", e = e))?;
-    let stored_path: PathBuf = originals_dir.join(format!("{short_id}_{original_filename}"));
+    let stored_path = layout.place(kind_str(kind), resolved_timestamp, &original_filename, &short_id, own_path)?;
     crate::safe_io::copy_durably(source_path, &stored_path).map_err(|e| crate::trf!("Konnte Datei nicht kopieren: {e}", e = e))?;
 
     let thumbnails_dir = project_path.join("thumbnails").join(&year).join(&month);
@@ -408,9 +411,18 @@ fn make_thumbnail(
             Some(dest)
         }
         FileKind::Video => {
+            // No picture is no reason to turn the video away: on Windows an
+            // HEVC file (what iPhones record) can only be decoded with an
+            // extension the user may not have installed. The entry shows an
+            // icon instead, and its preview can be made later on.
             let dest = thumbnails_dir.join(format!("{short_id}.jpg"));
-            video_preview::extract_frame(source_path, video_frame_percent, &dest)?;
-            Some(dest)
+            match crate::safe_io::catch_panic(|| video_preview::extract_frame(source_path, video_frame_percent, &dest)) {
+                Ok(()) => Some(dest),
+                Err(_) => {
+                    remove_thumbnails_with_prefix(thumbnails_dir, short_id);
+                    None
+                }
+            }
         }
         // PDFs get a real rendered page preview (via PDFium).
         // docx/odt/rtf/txt get the beginning of their text drawn onto a
@@ -422,7 +434,15 @@ fn make_thumbnail(
         // OLE-file reader.
         FileKind::Document if is_pdf(source_path) => {
             let dest_prefix = thumbnails_dir.join(short_id);
-            Some(pdf_preview::render_first_page(source_path, &dest_prefix)?)
+            // A damaged or password-protected one gets the icon, like a video
+            // without a picture: the file itself is still worth keeping.
+            match crate::safe_io::catch_panic(|| pdf_preview::render_first_page(source_path, &dest_prefix)) {
+                Ok(dest) => Some(dest),
+                Err(_) => {
+                    remove_thumbnails_with_prefix(thumbnails_dir, short_id);
+                    None
+                }
+            }
         }
         FileKind::Document if is_legacy_doc(source_path) => {
             let dest = thumbnails_dir.join(format!("{short_id}.jpg"));
@@ -463,17 +483,20 @@ fn make_thumbnail(
 /// rather than read from a `Connection` here — this function runs on a
 /// parallel worker thread in every batch-import caller, and `Connection`
 /// isn't `Sync`.
+#[allow(clippy::too_many_arguments)]
 pub fn prepare_item(
     project_path: &Path,
     source_path: &Path,
     video_frame_percent_default: f64,
     date_override: Option<(String, String)>,
     compute_quick_hash: bool,
+    layout: &Layout,
+    own_path: Option<&str>,
 ) -> Result<PreparedItem, String> {
     // Last line of defence for a parser panicking on a broken file (EXIF,
     // date sniffing): this file fails with an error, its batch goes on.
     crate::safe_io::catch_panic(|| {
-        prepare_item_unguarded(project_path, source_path, video_frame_percent_default, date_override, compute_quick_hash)
+        prepare_item_unguarded(project_path, source_path, video_frame_percent_default, date_override, compute_quick_hash, layout, own_path)
     })
 }
 
@@ -483,6 +506,8 @@ fn prepare_item_unguarded(
     video_frame_percent_default: f64,
     date_override: Option<(String, String)>,
     compute_quick_hash: bool,
+    layout: &Layout,
+    own_path: Option<&str>,
 ) -> Result<PreparedItem, String> {
     let kind = fsbrowse::classify(source_path);
     if !fsbrowse::can_add(source_path, kind) {
@@ -519,6 +544,8 @@ fn prepare_item_unguarded(
         &fs_created,
         &fs_modified,
         video_frame_percent_default,
+        layout,
+        own_path,
     )?;
 
     // Best-effort: a file that fails to parse (unusual encoding, corrupt
@@ -717,7 +744,7 @@ pub fn update_restored_item_files(conn: &Connection, item_id: &str, prepared: Pr
 /// `new_file` is the item's original source file), which keeps the swap
 /// logic in one place. `removed_at` is deliberately left alone.
 pub fn swap_item_file(conn: &Connection, project_path: &Path, item_id: &str, new_file: &Path) -> Result<(), String> {
-    let inputs = swap_inputs(conn, item_id)?;
+    let inputs = swap_inputs(conn, item_id, &Arc::new(Layout::load(conn, project_path)?))?;
     let prepared = inputs.prepare(project_path, new_file)?;
     swap_item_file_prepared(conn, project_path, item_id, prepared)
 }
@@ -729,6 +756,8 @@ pub(crate) struct SwapInputs {
     date: (String, String),
     video_frame_percent: f64,
     compute_quick_hash: bool,
+    stored_path: String,
+    layout: Arc<Layout>,
 }
 
 impl SwapInputs {
@@ -736,26 +765,36 @@ impl SwapInputs {
     /// passed as override so a compressed file that lost its EXIF cannot
     /// move the item. No database access.
     pub(crate) fn prepare(self, project_path: &Path, new_file: &Path) -> Result<PreparedItem, String> {
-        prepare_item(project_path, new_file, self.video_frame_percent, Some(self.date), self.compute_quick_hash)
+        prepare_item(
+            project_path,
+            new_file,
+            self.video_frame_percent,
+            Some(self.date),
+            self.compute_quick_hash,
+            &self.layout,
+            Some(&self.stored_path),
+        )
     }
 }
 
-pub(crate) fn swap_inputs(conn: &Connection, item_id: &str) -> Result<SwapInputs, String> {
-    let row: Option<(String, String, Option<f64>)> = conn
+pub(crate) fn swap_inputs(conn: &Connection, item_id: &str, layout: &Arc<Layout>) -> Result<SwapInputs, String> {
+    let row: Option<(String, String, Option<f64>, String)> = conn
         .query_row(
-            "SELECT resolved_timestamp, timestamp_source, video_frame_percent FROM items WHERE id = ?1",
+            "SELECT resolved_timestamp, timestamp_source, video_frame_percent, stored_path FROM items WHERE id = ?1",
             params![item_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    let Some((resolved_timestamp, timestamp_source, video_frame_percent)) = row else {
+    let Some((resolved_timestamp, timestamp_source, video_frame_percent, stored_path)) = row else {
         return Err(crate::i18n::tr("Eintrag nicht gefunden.").to_string());
     };
     Ok(SwapInputs {
         date: (resolved_timestamp, timestamp_source),
         video_frame_percent: video_frame_percent.unwrap_or_else(|| default_video_frame_percent(conn)),
         compute_quick_hash: quick_hash_on_ingest_enabled(conn),
+        stored_path,
+        layout: layout.clone(),
     })
 }
 

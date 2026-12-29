@@ -87,7 +87,7 @@ export const HELP_DE: HelpTexts = {
           steps: [
             "Auf **Stream erstellen** klicken.",
             "Einen Namen eingeben, zum Beispiel „Mein Leben“.",
-            "**Speicherort wählen** und einen Ordner auswählen. CronoStream legt darin einen neuen Unterordner mit diesem Namen an. Darin liegen die Datenbank, die Vorschaubilder und alle Kopien der Dateien.",
+            "**Speicherort wählen** und einen Ordner auswählen. CronoStream legt darin einen neuen Unterordner mit diesem Namen an. Darin liegen die Datenbank, die Vorschaubilder und alle Kopien der Dateien. Diese Kopien sind ab Werk nach Dateiart, Jahr und Monat sortiert und tragen das Datum vor dem Namen; ändern lässt sich das unter 🛠 **Verwalten** › **Ordner aufräumen**.",
           ],
         },
         { p: "Der neue Stream öffnet sich sofort und ist zunächst leer." },
@@ -195,7 +195,7 @@ export const HELP_DE: HelpTexts = {
             ["+", "Dateien hinzufügen: öffnet den Dateibrowser im Bereich **Hinzufügen** (wie der große goldene Knopf unten rechts)"],
             ["📥", "Öffnet das kleine **Ablage**-Fenster zum Sammeln von Dateien"],
             ["✨", "**Prüfen**: KI-Datierung"],
-            ["🛠", "**Verwalten**: Datei-Operationen, Protokoll, Duplikate, Papierkorb, Sicherung"],
+            ["🛠", "**Verwalten**: Datei-Operationen, Protokoll, Duplikate, Ordner aufräumen, Archiv prüfen, Papierkorb, Sicherung"],
             ["🔍", "Suche ein- und ausblenden (Strg+F)"],
             ["🎬 / 🎙️", "Video bzw. Audio aufnehmen"],
             ["Tagebuch", "Neuer Tagebucheintrag mit der aktuellen Uhrzeit"],
@@ -231,7 +231,7 @@ export const HELP_DE: HelpTexts = {
           list: [
             "**Hinzufügen:** Übersicht, Einzelbild, Festplatte durchsuchen, Liste importieren",
             "**Prüfen:** Datum per KI korrigieren",
-            "**Verwalten:** Datei-Operationen, Protokoll, Duplikate, Papierkorb, Sicherung",
+            "**Verwalten:** Datei-Operationen, Protokoll, Duplikate, Ordner aufräumen, Archiv prüfen, Papierkorb, Sicherung",
             "**Einstellungen:** alle Einstellungen und „Über CronoStream“",
           ],
         },
@@ -284,6 +284,7 @@ export const HELP_DE: HelpTexts = {
             "**Audio:** Audio-Bild mit Dateinamen.",
             "**E-Mails:** Brief-Symbol mit Absender und Datum, beim Darüberfahren Absender und Empfänger.",
             "**Tagebucheinträge:** Tagebuch-Bild mit der ersten Textzeile, dem Datum und ggf. einer Büroklammer mit der Zahl der Anhänge. Der Stift auf der Kachel öffnet den Eintrag direkt zum Bearbeiten.",
+            "**Videos ohne lesbares Bild** (beschädigt, oder unter Windows HEVC ohne die HEVC-Videoerweiterungen) werden mit Platzhalter aufgenommen. Beim Abspielen weist die App auf die Erweiterungen hin.",
           ],
         },
         { p: "Die Kacheln sind in der Fenstermitte am größten und werden zum Rand hin kleiner (Lupen-Effekt). Die Kachel unter dem Mauszeiger wird vergrößert. Ein Klick öffnet die Detailansicht, bei einem Stapel siehe „Stapel“." },
@@ -438,13 +439,14 @@ export const HELP_DE: HelpTexts = {
       blocks: [
         {
           list: [
-            "**PDFs:** werden direkt in der Detailansicht angezeigt, alle Seiten untereinander zum Scrollen. Ein Doppelklick auf eine Seite holt sie ins Vollbild wie ein Bild: Mausrad oder +/− zoomen, Ziehen verschiebt, ←/→, Leertaste, Bild↑/↓ und die Knöpfe ‹ › blättern durch die Seiten. **In Standard-App öffnen** erscheint nur, wenn das PDF nicht lesbar ist (beschädigt oder mit Passwort).",
+            "**PDFs:** werden direkt in der Detailansicht angezeigt, alle Seiten untereinander zum Scrollen. Ein Doppelklick auf eine Seite holt sie ins Vollbild wie ein Bild: Mausrad oder +/− zoomen, Ziehen verschiebt, ←/→, Leertaste, Bild↑/↓ und die Knöpfe ‹ › blättern durch die Seiten. **In Standard-App öffnen** erscheint nur, wenn das PDF nicht lesbar ist (beschädigt oder mit Passwort). Solche PDFs werden trotzdem aufgenommen und zeigen ein Symbol statt der Vorschau.",
             "**Andere Dokumente:** der ausgelesene Text, dazu **In Standard-App öffnen**. Ließ sich kein Text lesen, steht das dort.",
             "**E-Mails (.eml, Outlook-.msg):** Kopf mit Betreff, Von, An, Cc und Datum, darunter der Text. Rechts stehen unter **Anhänge** alle Anhänge mit Größe. Ein Klick öffnet einen Anhang im Standardprogramm. In die Mail eingebettete Bilder (im HTML oder als Anhang, auf den der Text verweist) werden angezeigt, höchstens 25 MB je Mail. Bilder aus dem Internet bleiben gesperrt. Links im Text (Webadressen, E-Mail-Adressen, Telefonnummern) öffnen sich beim Klick im Standardprogramm, Webseiten also im Browser.",
-            "**Sonstige Dateien:** Name und **In Standard-App öffnen**. Ist die Datei ein Programm oder Skript (.exe, .bat, .sh, .desktop, .lnk …), fragt vorher ein Dialog, ob sie wirklich geöffnet werden soll. Das gilt für alle Stellen, an denen Dateien extern geöffnet werden (Zeitleiste, E-Mail- und Tagebuch-Anhänge, Dateibrowser).",
+            "**Sonstige Dateien:** Name und **In Standard-App öffnen**. Ist die Datei ein Programm oder Skript (.exe, .bat, .sh, .desktop, .lnk …), fragt vorher ein Dialog, ob sie wirklich geöffnet werden soll. Dieselbe Rückfrage kommt bei Office-Dateien, die Makros enthalten können (.docm, .xlsm …), und bei Datenträgerabbildern und Installationspaketen (.iso, .deb …). Das gilt für alle Stellen, an denen Dateien extern geöffnet werden (Zeitleiste, E-Mail- und Tagebuch-Anhänge, Dateibrowser).",
             "**Tagebucheinträge** öffnen ihren eigenen Dialog.",
           ],
         },
+        { p: "Zum Öffnen legt CronoStream E-Mail-Anhänge im eigenen Zwischenspeicher ab und löscht sie beim Beenden. Änderungen an einem so geöffneten Anhang vorher an einem anderen Ort speichern. Unter Windows gelten Anhänge als Dateien aus dem Internet: Office öffnet sie zunächst in der geschützten Ansicht, und bei Programmen kann Windows zusätzlich warnen." },
       ],
     },
     "detail-zeitstempel": {
@@ -500,7 +502,7 @@ export const HELP_DE: HelpTexts = {
           list: [
             "**Enter / Umschalt+Enter** oder die Pfeilknöpfe springen zum nächsten bzw. vorherigen Treffer. Die Zeitleiste fährt hin und zoomt so weit hinein, dass der Treffer nicht in einem Stapel versteckt bleibt.",
             "**Trefferliste** unter der Leiste: Klick zeigt den Treffer auf der Zeitleiste, Doppelklick öffnet ihn. Bei offenem Cluster ist die Liste ausgeblendet.",
-            "**Ergebnisse ansehen** öffnet alle Treffer als Cluster. Ändert sich die Suche, folgt der Cluster. In der Detailansicht bleiben die Pfeiltasten dann in den Suchergebnissen.",
+            "**Ergebnisse ansehen** öffnet alle Treffer als Cluster. Ändert sich die Suche, folgt der Cluster. In der Detailansicht bleiben die Pfeiltasten dann in den Suchergebnissen. Ohne Treffer ist der Knopf ausgegraut.",
           ],
         },
       ],
@@ -540,7 +542,7 @@ export const HELP_DE: HelpTexts = {
             "**E-Mail-Kacheln** zeigen Betreff, Absender und Maildatum.",
             "**Kreuz an der Kachel:** nimmt die Datei von der Warteliste. Auf der Festplatte passiert nichts.",
             "**Liste leeren:** nimmt alle Dateien auf einmal von der Warteliste. Auch hier bleiben die Dateien auf der Festplatte unberührt.",
-            "**Mögliches Duplikat:** eine Vergleichskarte mit „Bereits im Stream“ und „Neu abgelegt“ nebeneinander. Einzeln verwerfen oder **Alle Duplikate verwerfen**.",
+            "**Mögliches Duplikat:** eine Vergleichskarte mit „Bereits im Stream“ und „Neu abgelegt“ nebeneinander. Einzeln verwerfen oder **Alle Duplikate verwerfen**. **Hinzufügen** nimmt nur, was der Knopf zählt; ein mögliches Duplikat kommt einzeln über **Trotzdem hinzufügen** dazu.",
             "**Datei nicht gefunden:** Die Datei wurde inzwischen verschoben oder gelöscht und kann nicht hinzugefügt werden.",
           ],
         },
@@ -617,10 +619,10 @@ export const HELP_DE: HelpTexts = {
             "**Bereits im Stream enthaltene Dateien ausblenden:** erkennt auch umbenannte Kopien.",
             "**Inhaltsprüfung:** „Schnell“ vergleicht Größe und einen kurzen Ausschnitt, „Gründlich“ die komplette Datei Byte für Byte (sicherer, aber langsamer).",
             "**Letzte Suchen:** Das Suchfeld merkt sich die letzten 50 Festplattensuchen samt Filtern, für alle Streams gemeinsam. Die Auswahl wechselt in den damaligen Ordner und sucht sofort.",
-            "**Aus dem Index laden:** verwendet die letzte Suche in diesem Ordner, ohne die Festplatte neu zu lesen. Zeitraum, Typ und Größe lassen sich dann frei ändern.",
+            "**Index:** Beim ersten Mal wird der Ordner samt Unterordnern eingelesen. Spätere Suchen darin zeigen die Treffer sofort, auch mit anderen Suchoptionen. **Zuletzt eingelesen: …** und **Neu einlesen** stehen neben **Suche** und bei den Ergebnissen. Inzwischen gelöschte Dateien fehlen, neu dazugekommene erscheinen erst nach **Neu einlesen**. Ohne **Unterordner einbeziehen** wird nur dieser eine Ordner gelesen, immer frisch.",
           ],
         },
-        { p: "Ein Fortschrittsband zeigt Phase und Restzeit, **Abbrechen** beendet die Suche. Die Treffer erscheinen im selben Raster wie in der Übersicht und wandern beim Markieren in die Sammlung. Ordner mit mehr als etwa 200.000 Dateien werden abgelehnt; dann einen engeren Ordner wählen." },
+        { p: "Treffer erscheinen schon während der Suche, im selben Raster wie in der Übersicht, geordnet nach Ordner und Name, und wandern beim Markieren in die Sammlung. Angezeigt werden die gelesenen Dateien, die Trefferzahl und der aktuelle Ordner, Prozent und Restzeit nur, wenn die Gesamtzahl bekannt ist. **Abbrechen** wirkt sofort, die bisherigen Treffer bleiben stehen; auch ein Wechsel des Reiters beendet die Suche. Nicht lesbare Ordner werden beim Ergebnis genannt, versteckte Dateien und Ordner übersprungen. Nach mehr als 200.000 Dateien hält die Suche an und behält die Treffer; den Rest über einzelne Unterordner durchsuchen." },
       ],
     },
     "add-liste": {
@@ -681,7 +683,7 @@ export const HELP_DE: HelpTexts = {
             ["Esc", "abbrechen (in der Detailansicht)"],
           ],
         },
-        { p: "Der Tag wird auf gültige Werte des Monats begrenzt. Daten in der Zukunft und vor dem **Frühesten Jahr für Datumsangaben** (Einstellung, ab Werk 1900) werden abgelehnt." },
+        { p: "Gibt es ein Datum nicht (etwa den 31.02.), wird das Feld rot, ein Hinweis erscheint und nichts wird gespeichert; **Speichern** und **Hinzufügen** sind so lange gesperrt. Daten in der Zukunft und vor dem **Frühesten Jahr für Datumsangaben** (Einstellung, ab Werk 1900) werden abgelehnt." },
       ],
     },
     "datum-batch": {
@@ -801,9 +803,10 @@ export const HELP_DE: HelpTexts = {
             "In CronoStream gedrehte Fotos werden gedreht gespeichert.",
             "HEIC/HEIF-Fotos werden unverändert und ungedreht kopiert.",
             "Videos und Dokumente werden übersprungen, das wird vorher angezeigt.",
-            "Ein erneuter Export in denselben Ordner ersetzt die Dateien, statt sie zu verdoppeln.",
+            "Ein erneuter Export in denselben Ordner ersetzt die eigenen, unveränderten Exporte, statt sie zu verdoppeln. Andere Dateien gleichen Namens bleiben erhalten, die neue bekommt eine Nummer.",
           ],
         },
+        { p: "Ein Fortschrittsfenster zeigt den Stand, ebenso beim Kopieren und Verschieben in einen anderen Stream." },
       ],
     },
     "verw-pfadliste": {
@@ -840,6 +843,7 @@ export const HELP_DE: HelpTexts = {
           ],
         },
         { p: "Die beiden Löschstufen fragen vorher nach." },
+        { p: "Lässt sich eine Datei nicht löschen, weil sie in einem anderen Programm geöffnet oder schreibgeschützt ist, bleibt sie im Papierkorb und wird genannt." },
       ],
     },
     "verw-duplikate": {
@@ -850,13 +854,35 @@ export const HELP_DE: HelpTexts = {
         { p: "**Ähnliche Bilder suchen** findet zusätzlich Fotos, die gleich aussehen, ohne dieselbe Datei zu sein: verkleinerte, von WhatsApp neu komprimierte oder neu gespeicherte Kopien. Dafür bekommt jedes Foto einen Bild-Fingerabdruck aus seinem Vorschaubild. Fast einfarbige Bilder wie Himmel, Wände oder dunkle Aufnahmen bleiben außen vor, ebenso Bilder mit sehr wenig Struktur. Eine Gruppe sammelt die Bilder, die ihrem ersten Bild ähneln; eine lange Serie ähnlicher Aufnahmen ergibt deshalb mehrere kleine Gruppen. Die erste Suche dauert länger, weil dabei jedes Foto seinen Fingerabdruck bekommt. Auch hier kommt das Ergebnis als Meldung mit **An Datei-Operationen übergeben**, und es bleibt ein Vorschlag." },
       ],
     },
+    "verw-ordner": {
+      title: "Ordner aufräumen: Ablage und Dateinamen festlegen",
+      blocks: [
+        { p: "🛠 **Verwalten** › **Ordner aufräumen** legt fest, wie die Kopien im Stream-Ordner (Unterordner „originals“) sortiert und benannt sind, und bringt die vorhandenen Dateien auf diesen Stand. Maßgeblich ist das Datum aus der Zeitleiste. Zeitleiste, Notizen und Originaldateien bleiben unverändert." },
+        {
+          list: [
+            "**Dateiart / Jahr / Monat:** für große, gemischte Streams; Fotos, Videos, Dokumente und E-Mails getrennt.",
+            "**Dateiart / Jahr:** für kleine Streams mit wenigen Dateien pro Jahr.",
+            "**Jahr / Monat:** rein zeitlich, alle Dateiarten zusammen.",
+            "**Jahr / Monat / Tag:** für sehr viele Dateien pro Tag.",
+            "**Datum vor den Dateinamen setzen:** zum Beispiel „2024-06-12_IMG_0815.jpg“. Heißen danach zwei Dateien im selben Ordner gleich, bekommt die zweite „ - 2“.",
+          ],
+        },
+        { p: "Vor dem Start zeigt der Reiter ein Beispiel aus dem Stream sowie die Zahl der betroffenen Dateien und der Ordner. Bis zum Knopf **Ordner aufräumen** ändert sich nichts. Die Wahl gilt je Stream und danach auch für neu hinzugefügte Dateien. Neue Streams beginnen mit Dateiart / Jahr / Monat und Datum im Namen; früher angelegte behalten ihre bisherige Ablage bis zum ersten Aufräumen. Ein anderes Schema lässt sich jederzeit wählen." },
+        { p: "Während des Aufräumens zeigt der Reiter Prozent, aktuelle Datei, Restzeit und ein Log der letzten 200 Umbenennungen. **Abbrechen** hält an: Bereits Verschobenes bleibt so, ein erneuter Lauf erledigt den Rest. Am Ende nennt ein Bericht, was verschoben wurde und was liegen blieb, meist weil eine Datei gerade in einem anderen Programm geöffnet ist." },
+        { p: "Von selbst hält der Lauf an, wenn das Laufwerk einen Fehler meldet, wenn 10 Dateien hintereinander scheitern oder wenn 50 Dateien länger als 30 Sekunden brauchen. Die Meldung nennt den Grund; dann vor dem nächsten Versuch das Laufwerk prüfen, ein erneutes Aufräumen erledigt den Rest. Zwischen den Portionen macht die App kurze Pausen." },
+        { note: "Das vollständige Log liegt im Stream-Ordner in „cronostream-folders-log.txt“ (alter und neuer Pfad, Fehlergründe; jeder Lauf wird angehängt), erreichbar über **Log öffnen**. Die Datei nennt auch private Dateien, die Anzeige in der App nicht." },
+        { p: "Aufräumen und Stream löschen laufen nicht gleichzeitig mit Import, Übertragen, Druckexport, Sicherung, Duplizieren, Archivprüfung oder dem Neuerzeugen von Vorschaubildern. Die App meldet das dann." },
+      ],
+    },
     "verw-sicherung": {
       title: "Sicherung erstellen",
       blocks: [
         { p: "🛠 **Verwalten** › **Sicherung** › **Sicherung erstellen**, dann einen Zielordner wählen. Ein Fortschrittsfenster zeigt „n von m Dateien kopiert“, **Abbrechen** räumt Halbfertiges auf." },
         { p: "Es entsteht ein Ordner mit dem Namen des Streams und einem Zeitstempel: Dateien, Vorschaubilder, Datenbank und Protokoll. Die Sicherung ist selbst ein vollständiger Stream. Zum Zurückkehren wird sie auf dem Startbildschirm über **Wiederherstellen & Papierkorb…** › **Aus Sicherung wiederherstellen** als neue Kopie angelegt und geöffnet (alternativ direkt über **Stream-Ordner öffnen**)." },
         { p: "Das Ziel darf nicht im Stream-Ordner selbst liegen." },
-        { p: "**Vorhandene Sicherung aktualisieren…** bringt eine früher angelegte Sicherung auf den neuesten Stand, statt jedes Mal alles neu zu kopieren: den Ordner der Sicherung wählen, kopiert werden nur neue und geänderte Dateien, dazu der aktuelle Stand der Datenbank. Dateien, die es im Stream nicht mehr gibt, bleiben in der Sicherung erhalten. Ein versehentlich gelöschtes Foto ist dort also noch da. Ein Ordner, der keine Sicherung dieses Streams ist, wird abgelehnt. Enthält der Ordner Änderungen, die es hier nicht gibt (etwa ein eigenständig weitergeführtes Duplikat), oder gehört er zu einem Stream mit anderem Namen, fragt die App vorher nach. Die bisherige Datenbank des Ordners bleibt als „cronostream.db.vor-aktualisierung“ darin liegen." },
+        { p: "**Vorhandene Sicherung aktualisieren…** bringt eine früher angelegte Sicherung auf den neuesten Stand, statt jedes Mal alles neu zu kopieren: den Ordner der Sicherung wählen, kopiert werden nur neue und geänderte Dateien, dazu der aktuelle Stand der Datenbank. Dateien, die es im Stream nicht mehr gibt, bleiben in der Sicherung erhalten. Ein versehentlich gelöschtes Foto ist dort also noch da. Ein Ordner, der keine Sicherung dieses Streams ist, wird abgelehnt. Enthält der Ordner Änderungen, die es hier nicht gibt (etwa ein eigenständig weitergeführtes Duplikat), oder gehört er zu einem Stream mit anderem Namen, fragt die App vorher nach. Die bisherige Datenbank des Ordners bleibt als „cronostream.db.vor-aktualisierung“ darin liegen. Wurden Dateien seit der letzten Sicherung durch **Ordner aufräumen** verschoben oder umbenannt, werden sie in der Sicherung mit umbenannt statt doppelt kopiert." },
+        { p: "Während **Ordner aufräumen** läuft, lässt sich keine Sicherung anlegen oder aktualisieren, und umgekehrt." },
+        { p: "Die Kopien behalten das Änderungsdatum der Dateien, das gilt auch beim Wiederherstellen. Verknüpfte Dateien werden als richtige Dateien mitkopiert, ausgelassene Verknüpfungen meldet die App." },
       ],
     },
     "verw-archiv": {
@@ -879,7 +905,7 @@ export const HELP_DE: HelpTexts = {
     "log-ueberblick": {
       title: "Was das Protokoll festhält",
       blocks: [
-        { p: "🛠 **Verwalten** › **Protokoll** listet jede Aktion, die neueste zuerst: Einfügen, Entfernen, endgültig Löschen, Umbenennen, Datumsänderungen (von Hand und per KI), Ersetzen, Einstellungsänderungen dieses Streams und alle Änderungen an Themenbereichen und Phasen." },
+        { p: "🛠 **Verwalten** › **Protokoll** listet jede Aktion, die neueste zuerst: Einfügen, Entfernen, endgültig Löschen, Umbenennen, Datumsänderungen (von Hand und per KI), Ersetzen, Notizen, Drehungen, bearbeitete Tagebuchtexte, Einstellungsänderungen dieses Streams und alle Änderungen an Themenbereichen und Phasen." },
         {
           list: [
             "**Protokoll durchsuchen:** findet Einträge nach dem Dateinamen zum Zeitpunkt der Aktion.",
@@ -888,6 +914,7 @@ export const HELP_DE: HelpTexts = {
             "**Weitere Einträge laden** am Ende holt ältere Einträge.",
           ],
         },
+        { p: "Notizen, Drehungen und bearbeitete Tagebuchtexte lassen sich wie alles andere rückgängig machen. Ausgenommen sind endgültig gelöschte Dateien und die Anhänge von Tagebucheinträgen." },
       ],
     },
     "log-rueckgaengig": {
@@ -924,6 +951,7 @@ export const HELP_DE: HelpTexts = {
             "Bei ungespeicherten Änderungen fragt Esc bzw. Schließen nach (**Weiter bearbeiten** / **Verwerfen**).",
           ],
         },
+        { p: "Wird das Fenster geschlossen oder die App über den Infobereich beendet, solange Tagebuchtext nicht gespeichert ist, fragt CronoStream vorher nach." },
       ],
     },
     "tb-lesen": {
@@ -932,6 +960,7 @@ export const HELP_DE: HelpTexts = {
         { p: "Einträge erscheinen in der Dokumente-Spur mit der ersten Zeile, dem Datum und der Zahl der Anhänge. Ein Klick öffnet den Eintrag zum Lesen, **Bearbeiten** (oder der Stift auf der Kachel) zum Ändern. Ein Klick auf einen Anhang öffnet ihn im Standardprogramm." },
         { p: "Hat ein Eintrag mehrere ansehbare Anhänge, zeigt **Dateien anzeigen** sie als Cluster. Danach öffnet sich der Eintrag wieder. Ein neuer Eintrag steht im Protokoll wie ein Import und lässt sich zurücknehmen. Die Suche findet auch den Text von Tagebucheinträgen." },
         { p: "**Link-Einträge** entstehen, wenn eine Webadresse in das Fenster oder in die Ablage gezogen wird: Tagebucheinträge mit Titel, Adresse und optionaler Notiz. Sie haben ein eigenes Kachelbild, und der Knopf **Seite im Browser öffnen** öffnet die Adresse im Standardbrowser. Im Bearbeiten-Dialog stehen Titel, Adresse und Notiz in getrennten Feldern; die Notiz findet auch die Suche. Wird bei geöffnetem Tagebuchdialog eine Adresse hineingezogen, ersetzt sie die Link-Adresse, sonst landet sie im Text." },
+        { p: "Beim Wiederherstellen (Papierkorb, Protokoll oder gelöschter Stream) wird der Text eines Eintrags aus der Datenbank neu geschrieben. Anhänge, die ab dieser Fassung hinzugefügt wurden, lassen sich aus ihrer Quelldatei zurückholen, solange diese noch da ist. Eingefügte Bilder aus der Zwischenablage haben keine Quelldatei." },
       ],
     },
     "aufn-aufnehmen": {
@@ -946,6 +975,7 @@ export const HELP_DE: HelpTexts = {
           ],
         },
         { p: "Die Aufnahme erscheint mit dem aktuellen Zeitpunkt auf der Zeitleiste, ihre Datumsquelle ist „Aufgenommen“." },
+        { p: "Lässt sich die Aufnahme nicht fertigstellen, etwa weil die Festplatte voll ist, bleibt das Aufgenommene erhalten: Platz schaffen und **Erneut versuchen**. Bevor eine fertige, noch nicht übernommene Aufnahme verworfen wird, fragt die App nach, ebenso beim Schließen des Fensters oder beim **Beenden** über den Infobereich. Das gilt auch für ungespeicherten Tagebuchtext." },
       ],
     },
     "aufn-ffmpeg": {
@@ -1081,7 +1111,7 @@ export const HELP_DE: HelpTexts = {
             "**Zoom-Bremse beim Verweilen:** wirkt nur bei Hover + Hineinzoomen. **Schrittweise** hält nach jeder Stufe an, bis sich die Maus bewegt. **Kontinuierlich** zoomt weiter, solange der Zeiger ruht. **Nur per Klick** (ab Werk) klappt beim Verweilen auf und zoomt nur per Klick. Wirkt die Bremse gerade nicht, steht sie ausgegraut mit einem Hinweis da und lässt sich trotzdem schon einstellen.",
             "**Mauszeiger folgt dem aufgeklappten Stapel** (Schalter, ab Werk aus): Beim Aufklappen springt der Zeiger auf die mittlere Kachel, deren Datei oben groß angezeigt wird. Das hilft bei Stapeln am Rand. Wirkt nur, wenn ein Stapel aufklappt (bei „In Zeitleiste hineinzoomen“ nur, wenn der Zoom zum Auflösen nicht mehr reicht) und nur, wo das Fenstersystem es erlaubt: X11, Windows und macOS, nicht in einer reinen Wayland-Sitzung.",
             "**Zoomstufen:** Die Schalter **Wochenraster anzeigen** und **Stundenraster anzeigen** (beide ab Werk an) legen fest, welche Rasterstufen die Zeitleiste zeigt. Ohne Wochenraster beginnt das Tagesraster, sobald ein Monat das Fenster füllt; ohne Stundenraster bleibt es beim Tagesraster, egal wie weit hineingezoomt wird.",
-            "**Mausrad öffnet und schließt die Detailansicht** (Schalter, ab Werk an): Ein Schritt des Mausrads nach vorn über der großen Vorschau eines aufgeklappten Stapels öffnet die Datei, wie ein Klick. In der Detailansicht schließen erst etwa drei Schritte nach hinten am Stück; eine Pause von über 0,6 Sekunden oder ein Schritt nach vorn setzt das Zählen zurück. Kehrt ein vergrößertes Bild beim Herauszoomen in den Rahmen zurück, schließt dieselbe Scroll-Bewegung die Detailansicht nicht mit; die Rückwärtsschritte zählen erst nach 0,7 Sekunden Pause neu. Bei vergrößertem Bild und über Inhalten, die selbst scrollen (Dokumente, Texte), zählt das Scrollen nicht. Danach wirkt das Mausrad kurz nicht auf Zeitleiste und Bildzoom.",
+            "**Mausrad öffnet und schließt die Detailansicht** (Schalter, ab Werk an): Ein Schritt des Mausrads nach vorn über der großen Vorschau eines aufgeklappten Stapels öffnet die Datei, wie ein Klick. In der Detailansicht schließen erst etwa drei Schritte nach hinten am Stück; eine Pause von über 0,6 Sekunden oder ein Schritt nach vorn setzt das Zählen zurück. Kehrt ein vergrößertes Bild beim Herauszoomen in den Rahmen zurück, schließt dieselbe Scroll-Bewegung die Detailansicht nicht mit; die Rückwärtsschritte zählen erst nach 0,7 Sekunden Pause neu. E-Mails, Dokumente und Tagebucheinträge schließt das Mausrad nie, dort scrollt es nur den Inhalt. Auch bei vergrößertem Bild zählt das Scrollen nicht. Danach wirkt das Mausrad kurz nicht auf Zeitleiste und Bildzoom.",
           ],
         },
       ],
@@ -1128,7 +1158,7 @@ export const HELP_DE: HelpTexts = {
             "**Windows:** Danach startet das Windows-Deinstallationsprogramm ohne weitere Rückfrage und entfernt das Programm selbst.",
           ],
         },
-        { p: "Unter Windows lässt sich CronoStream auch wie gewohnt über die Windows-Einstellungen (Apps) deinstallieren. Der Deinstaller entfernt dann Programm, Startmenü-Ordner, Desktop-Verknüpfung und Autostart, mit der Option zum Löschen der App-Daten auch Einstellungen und Zwischenspeicher. Streams bleiben dabei immer erhalten." },
+        { p: "Unter Windows lässt sich CronoStream auch wie gewohnt über die Windows-Einstellungen (Apps) deinstallieren. Der Deinstaller entfernt dann Programm, Startmenü-Ordner, Desktop-Verknüpfung und Autostart sowie immer den Zwischenspeicher (Vorschaubilder, umgewandelte Videos), mit der Option zum Löschen der App-Daten auch die Einstellungen. Streams bleiben dabei immer erhalten." },
         { note: "In den App-Daten liegen auch die gesicherten Protokolle gelöschter Streams. Nach dem Entfernen lassen sich diese Streams nicht mehr wiederherstellen." },
       ],
     },
@@ -1183,7 +1213,7 @@ export const HELP_DE: HelpTexts = {
       blocks: [
         { p: "Ganz unten in den Einstellungen stehen Version, Urheberrecht und der Hinweis, dass CronoStream freie Software unter der Lizenz EUPL-1.2 ist (kostenlos und ohne Gewährleistung, mit Link zum Quellcode). **Open-Source-Lizenzen anzeigen** öffnet unter „Lizenzen“ eine durchsuchbare Liste, die mit CronoStream selbst beginnt und alle verwendeten Komponenten enthält. Ein Klick zeigt den vollständigen Lizenztext." },
         { p: "Die **Kaffeetasse** (Tooltip „Kaffee spendieren“) in der Kopfleiste zwischen ? und Vollbild, auf dem Startbildschirm oben rechts, öffnet die Spendenseite im Browser." },
-        { p: "**Updates:** Ab Werk fragt CronoStream höchstens einmal täglich bei cronostream.app nach, ob es eine neuere Version gibt (eine kleine Datei über HTTPS; übertragen wird nur die IP-Adresse, nichts über Rechner, Dateien oder Streams). Kommt von dort keine brauchbare Antwort, wird als Ausweichweg die frühere Adresse felixheck.de gefragt, mit derselben Datei. Gibt es eine neuere Version, erscheint einmal je Version ein Hinweis mit **Was ist neu?** und **Herunterladen**; installiert wird nichts von selbst. Beide Knöpfe stehen auch unter ⚙ › **Über CronoStream** bei den Updates und öffnen die Seiten von cronostream.app im Browser, immer in der Sprache der Oberfläche. Ohne Verbindung bleibt die Prüfung still. Der Schalter **Automatisch nach Updates suchen** schaltet das ab (gilt je Rechner), **Jetzt prüfen** fragt sofort nach und meldet auch, wenn keine Verbindung besteht; das kann bis zu 16 Sekunden dauern." },
+        { p: "**Updates:** Ab Werk fragt CronoStream höchstens einmal täglich bei cronostream.app nach, ob es eine neuere Version gibt (eine kleine Datei über HTTPS; übertragen wird nur die IP-Adresse, nichts über Rechner, Dateien oder Streams). Gibt es eine neuere Version, erscheint einmal je Version ein Hinweis mit **Was ist neu?** und **Herunterladen**; installiert wird nichts von selbst. Beide Knöpfe stehen auch unter ⚙ › **Über CronoStream** bei den Updates und öffnen die Seiten von cronostream.app im Browser, immer in der Sprache der Oberfläche. Ohne Verbindung bleibt die Prüfung still. Der Schalter **Automatisch nach Updates suchen** schaltet das ab (gilt je Rechner), **Jetzt prüfen** fragt sofort nach und meldet auch, wenn keine Verbindung besteht; das kann bis zu 8 Sekunden dauern." },
       ],
     },
 

@@ -14,21 +14,91 @@ const PROGRESS_EVENT: &str = "copy-progress";
 const EMIT_INTERVAL_MS: u128 = 150;
 
 /// Registry of in-flight copy operations, keyed by task id, so a separate
-/// `cancel_copy_task` command can signal a running background thread.
+/// `cancel_copy_task` command can signal a running background thread — and
+/// of which streams are in use by what, so that work which moves or deletes
+/// a stream's files never runs beside work that reads them by their path.
 #[derive(Default)]
-pub struct CopyTasks(Mutex<HashMap<String, Arc<AtomicBool>>>);
+pub struct CopyTasks {
+    running: Mutex<Running>,
+    last_outcome: Mutex<Option<CopyProgressPayload>>,
+}
+
+#[derive(Default)]
+struct Running {
+    tasks: HashMap<String, Arc<AtomicBool>>,
+    uses: Vec<StreamUse>,
+}
+
+struct StreamUse {
+    id: String,
+    streams: Vec<PathBuf>,
+    kind: UseKind,
+}
+
+/// How a piece of work uses a stream's folder.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum UseKind {
+    /// Relies on files staying where the database says (copying, importing,
+    /// exporting, checking). Any number of these run side by side.
+    Shared,
+    /// Renames the stream's files. Alone.
+    Tidy,
+    /// Deletes the stream. Alone.
+    Delete,
+}
+
+/// The folder as compared between uses, however it was spelled.
+fn resolved(stream: &Path) -> PathBuf {
+    crate::system_files::plain(stream.canonicalize().unwrap_or_else(|_| stream.to_path_buf()))
+}
+
+impl Running {
+    fn claim(&mut self, id: &str, streams: &[&Path], kind: UseKind) -> Result<(), String> {
+        let streams: Vec<PathBuf> = streams.iter().map(|stream| resolved(stream)).collect();
+        let in_the_way = self.uses.iter().find(|other| {
+            (kind != UseKind::Shared || other.kind != UseKind::Shared)
+                && other.streams.iter().any(|a| streams.iter().any(|b| a.starts_with(b) || b.starts_with(a)))
+        });
+        if let Some(other) = in_the_way {
+            return Err(crate::i18n::tr(match other.kind {
+                UseKind::Tidy => "Gerade werden die Ordner aufgeräumt. Bitte warten, bis das fertig ist.",
+                UseKind::Delete => "Dieser Stream wird gerade gelöscht.",
+                UseKind::Shared => "Gerade arbeitet noch ein anderer Vorgang mit den Dateien dieses Streams (Sicherung, Kopie, Import oder Prüfung). Bitte warten, bis er fertig ist.",
+            })
+            .into());
+        }
+        self.uses.push(StreamUse { id: id.to_string(), streams, kind });
+        Ok(())
+    }
+}
+
+/// How a task that is already over ended, for a progress dialog that was
+/// not listening yet when it did.
+#[tauri::command(async)]
+pub fn copy_task_outcome(tasks: tauri::State<CopyTasks>, task_id: String) -> Option<CopyProgressPayload> {
+    tasks.last_outcome.lock().ok()?.clone().filter(|last| last.task_id == task_id)
+}
 
 impl CopyTasks {
-    pub fn register(&self) -> (String, Arc<AtomicBool>) {
+    /// A cancellable copy that reads or writes `streams`.
+    pub fn register(&self, streams: &[&Path]) -> Result<(String, Arc<AtomicBool>), String> {
         let task_id = uuid::Uuid::new_v4().to_string();
+        let flag = self.register_as(&task_id, streams, UseKind::Shared)?;
+        Ok((task_id, flag))
+    }
+
+    /// The same under a given id and for any kind of use.
+    pub fn register_as(&self, task_id: &str, streams: &[&Path], kind: UseKind) -> Result<Arc<AtomicBool>, String> {
+        let mut running = self.running.lock().map_err(|e| e.to_string())?;
+        running.claim(task_id, streams, kind)?;
         let flag = Arc::new(AtomicBool::new(false));
-        self.0.lock().unwrap().insert(task_id.clone(), flag.clone());
-        (task_id, flag)
+        running.tasks.insert(task_id.to_string(), flag.clone());
+        Ok(flag)
     }
 
     pub fn cancel(&self, task_id: &str) -> Result<(), String> {
-        let map = self.0.lock().map_err(|e| e.to_string())?;
-        match map.get(task_id) {
+        let running = self.running.lock().map_err(|e| e.to_string())?;
+        match running.tasks.get(task_id) {
             Some(flag) => {
                 flag.store(true, Ordering::SeqCst);
                 Ok(())
@@ -37,27 +107,59 @@ impl CopyTasks {
         }
     }
 
-    fn unregister(&self, task_id: &str) {
-        if let Ok(mut map) = self.0.lock() {
-            map.remove(task_id);
+    pub fn unregister(&self, task_id: &str) {
+        if let Ok(mut running) = self.running.lock() {
+            running.tasks.remove(task_id);
+            running.uses.retain(|other| other.id != task_id);
         }
     }
 
     /// Asks every running copy to stop — on app exit, so a backup is
     /// cleaned up by its own thread rather than cut off mid-file.
     pub fn cancel_all(&self) {
-        if let Ok(map) = self.0.lock() {
-            map.values().for_each(|flag| flag.store(true, Ordering::SeqCst));
+        if let Ok(running) = self.running.lock() {
+            running.tasks.values().for_each(|flag| flag.store(true, Ordering::SeqCst));
         }
     }
 
     pub fn is_idle(&self) -> bool {
-        self.0.lock().map(|map| map.is_empty()).unwrap_or(true)
+        self.running.lock().map(|running| running.tasks.is_empty()).unwrap_or(true)
     }
 }
 
+/// Keeps streams in use until dropped. Unlike a registered task it cannot
+/// be cancelled, and quitting the app does not wait for it.
+pub struct InUse {
+    app: AppHandle,
+    id: String,
+}
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        self.app.state::<CopyTasks>().unregister(&self.id);
+    }
+}
+
+/// Announces work on the files of `streams`, or says what it has to wait
+/// for. Hold on to the result for as long as the work lasts.
+pub fn use_streams(app: &AppHandle, streams: &[&Path], kind: UseKind) -> Result<InUse, String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    app.state::<CopyTasks>().running.lock().map_err(|e| e.to_string())?.claim(&id, streams, kind)?;
+    Ok(InUse { app: app.clone(), id })
+}
+
+/// `use_streams` for the open stream.
+pub fn use_open_stream(app: &AppHandle) -> Result<InUse, String> {
+    let path = {
+        let state = app.state::<crate::state::AppStateHandle>();
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?.path.clone()
+    };
+    use_streams(app, &[&path], UseKind::Shared)
+}
+
 #[derive(Serialize, Clone)]
-struct CopyProgressPayload {
+pub struct CopyProgressPayload {
     task_id: String,
     kind: String,
     copied_files: u64,
@@ -67,6 +169,9 @@ struct CopyProgressPayload {
     status: String,
     error: Option<String>,
     result_path: Option<String>,
+    /// Links to folders and dead links found in the stream's folder: they
+    /// are not part of the copy, and the user is told so.
+    left_out: u64,
 }
 
 /// The lock files, under the app's current name and under LifeStream's: a
@@ -128,7 +233,7 @@ const RESERVED_CHARS: &[char] = &['<', '>', ':', '"', '|', '?', '*', '\\'];
 /// reject. Only used for backup destinations (see `sanitize_names` on
 /// `CopyState`) — "Projekt duplizieren" keeps filenames byte-identical, it
 /// only rewrites the project-root prefix (see `rewrite_item_paths`).
-fn sanitize_component(name: &std::ffi::OsStr) -> std::ffi::OsString {
+pub(crate) fn sanitize_component(name: &std::ffi::OsStr) -> std::ffi::OsString {
     let lossy = name.to_string_lossy();
     let cleaned: String = lossy
         .chars()
@@ -183,6 +288,21 @@ pub fn ensure_destination_outside_source(src: &Path, dst: &Path) -> Result<(), S
     Ok(())
 }
 
+/// A link to a file is copied as the file it stands for. A link to a folder
+/// is not followed: it can lead anywhere, back into the stream included.
+fn is_file_or_link_to_one(entry: &fs::DirEntry, file_type: fs::FileType) -> bool {
+    file_type.is_file() || (file_type.is_symlink() && entry.path().is_file())
+}
+
+/// Gives a copy the date its original was last changed. Best effort: some
+/// drives do not take it, and the copy is good without.
+fn keep_modified_time(src: &Path, copy: &Path) {
+    let Ok(modified) = fs::metadata(src).and_then(|m| m.modified()) else { return };
+    // Read-only copies cannot be opened for writing; Linux does not need it.
+    let file = fs::File::options().write(true).open(copy).or_else(|_| fs::File::open(copy));
+    let _ = file.and_then(|file| file.set_modified(modified));
+}
+
 fn scan(dir: &Path, is_root: bool, files: &mut u64, bytes: &mut u64) -> std::io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -192,9 +312,9 @@ fn scan(dir: &Path, is_root: bool, files: &mut u64, bytes: &mut u64) -> std::io:
         let file_type = entry.file_type()?;
         if file_type.is_dir() {
             scan(&entry.path(), false, files, bytes)?;
-        } else if file_type.is_file() {
+        } else if is_file_or_link_to_one(&entry, file_type) {
             *files += 1;
-            *bytes += entry.metadata()?.len();
+            *bytes += fs::metadata(entry.path())?.len();
         }
     }
     Ok(())
@@ -224,6 +344,7 @@ struct CopyState<'a> {
     copied_bytes: u64,
     total_files: u64,
     total_bytes: u64,
+    left_out: u64,
     last_emit: Instant,
 }
 
@@ -234,20 +355,24 @@ enum CopyOutcome {
 
 impl CopyState<'_> {
     fn emit(&self, status: &str, error: Option<String>, result_path: Option<String>) {
-        let _ = self.app.emit(
-            PROGRESS_EVENT,
-            CopyProgressPayload {
-                task_id: self.task_id.to_string(),
-                kind: self.kind.to_string(),
-                copied_files: self.copied_files,
-                total_files: self.total_files,
-                copied_bytes: self.copied_bytes,
-                total_bytes: self.total_bytes,
-                status: status.to_string(),
-                error,
-                result_path,
-            },
-        );
+        let payload = CopyProgressPayload {
+            task_id: self.task_id.to_string(),
+            kind: self.kind.to_string(),
+            copied_files: self.copied_files,
+            total_files: self.total_files,
+            copied_bytes: self.copied_bytes,
+            total_bytes: self.total_bytes,
+            status: status.to_string(),
+            error,
+            result_path,
+            left_out: self.left_out,
+        };
+        if status != "running" {
+            if let Ok(mut last) = self.app.state::<CopyTasks>().last_outcome.lock() {
+                *last = Some(payload.clone());
+            }
+        }
+        let _ = self.app.emit(PROGRESS_EVENT, payload);
     }
 
     fn maybe_emit_progress(&mut self) {
@@ -288,7 +413,7 @@ fn copy_recursive(src: &Path, dst: &Path, state: &mut CopyState) -> std::io::Res
             if let CopyOutcome::Cancelled = copy_recursive(&entry.path(), &dest_path, state)? {
                 return Ok(CopyOutcome::Cancelled);
             }
-        } else if file_type.is_file() {
+        } else if is_file_or_link_to_one(&entry, file_type) {
             // Flushed file by file: "Backup fertig" must mean the data is on
             // the drive, not still in the cache of one about to be unplugged.
             if state.update_existing && is_up_to_date(&entry.path(), &dest_path) {
@@ -298,14 +423,19 @@ fn copy_recursive(src: &Path, dst: &Path, state: &mut CopyState) -> std::io::Res
                 continue;
             }
             let copied = if state.update_existing {
-                crate::safe_io::copy_durably(&entry.path(), &dest_path)
+                crate::safe_io::copy_durably(&entry.path(), &dest_path).inspect(|_| keep_modified_time(&entry.path(), &dest_path))
             } else {
-                fs::copy(entry.path(), &dest_path).and_then(|bytes| crate::safe_io::sync_file(&dest_path).map(|_| bytes))
+                fs::copy(entry.path(), &dest_path).and_then(|bytes| {
+                    keep_modified_time(&entry.path(), &dest_path);
+                    crate::safe_io::sync_file(&dest_path).map(|_| bytes)
+                })
             };
             let bytes = copied.map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", entry.path().display())))?;
             state.copied_files += 1;
             state.copied_bytes += bytes;
             state.maybe_emit_progress();
+        } else {
+            state.left_out += 1;
         }
     }
     Ok(CopyOutcome::Done)
@@ -313,18 +443,18 @@ fn copy_recursive(src: &Path, dst: &Path, state: &mut CopyState) -> std::io::Res
 
 /// How much older than its source a backup copy may look and still count
 /// as up to date. FAT and exFAT sticks (and HFS+) keep times coarser than
-/// the project's disk, and on Windows and macOS a copy takes over its
-/// source's time, which such a stick then rounds down — without this every
-/// update there copied everything again. Missed in return: a source changed
+/// the project's disk, and a copy takes over its source's time, which such
+/// a stick then rounds down — without this every update there copied
+/// everything again. Missed in return: a source changed
 /// within this much after its copy was written, which does not happen
 /// between two backups.
 const MTIME_TOLERANCE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Whether `dest` already holds `src`: same size and not older (within
-/// `MTIME_TOLERANCE`). A backup copy is written after its source, or keeps
-/// its time; a source changed since (replaced in the app, say) is newer than
+/// `MTIME_TOLERANCE`). A backup copy keeps its source's time (those of
+/// earlier versions are younger); a source changed since (replaced in the app, say) is newer than
 /// its copy again.
-fn is_up_to_date(src: &Path, dest: &Path) -> bool {
+pub(crate) fn is_up_to_date(src: &Path, dest: &Path) -> bool {
     let (Ok(source), Ok(copy)) = (fs::metadata(src), fs::metadata(dest)) else { return false };
     if !copy.is_file() || source.len() != copy.len() {
         return false;
@@ -465,6 +595,7 @@ pub fn spawn_copy(
             copied_bytes: 0,
             total_files: 0,
             total_bytes: 0,
+            left_out: 0,
             last_emit: Instant::now(),
         };
 
@@ -492,6 +623,9 @@ pub fn spawn_copy(
         }
         state.emit("running", None, None);
 
+        // Set once everything is copied and only the final name is missing:
+        // the files are then all there and must not be thrown away.
+        let mut complete = false;
         let outcome = snapshot_database(&src, &staging)
             .and_then(|_| copy_recursive(&src, &staging, &mut state).map_err(|e| crate::trf!("Kopieren fehlgeschlagen: {e}", e = e)))
             .and_then(|outcome| match outcome {
@@ -501,7 +635,8 @@ pub fn spawn_copy(
                     if dst.exists() {
                         return Err(crate::trf!("„{path}“ existiert inzwischen bereits.", path = dst.display()));
                     }
-                    fs::rename(&staging, &dst).map_err(|e| crate::trf!("Konnte die fertige Kopie nicht umbenennen: {e}", e = e))?;
+                    complete = true;
+                    give_final_name(&staging, &dst)?;
                     Ok(CopyOutcome::Done)
                 }
             });
@@ -516,13 +651,30 @@ pub fn spawn_copy(
                 state.emit("cancelled", None, None);
             }
             Err(e) => {
-                let _ = fs::remove_dir_all(&staging);
+                if !complete {
+                    let _ = fs::remove_dir_all(&staging);
+                }
                 state.emit("error", Some(e), None);
             }
         }
 
         app.state::<CopyTasks>().unregister(&task_id);
     });
+}
+
+/// The last step of `spawn_copy`. A virus scanner still reading one of the
+/// new files keeps Windows from renaming their folder, so this waits a
+/// while; if that does not help, the message says where the copy lies and
+/// what it has to be called.
+fn give_final_name(staging: &Path, dst: &Path) -> Result<(), String> {
+    crate::safe_io::rename_patiently(staging, dst, crate::safe_io::FOLDER_PATIENCE).map_err(|e| {
+        crate::trf!(
+            "Die Kopie ist vollständig, der Ordner ließ sich aber nicht umbenennen ({e}). Er liegt unter „{path}“ und muss von Hand in „{name}“ umbenannt werden.",
+            e = e,
+            path = staging.display(),
+            name = dst.file_name().unwrap_or_default().to_string_lossy()
+        )
+    })
 }
 
 /// Brings an existing backup of the project up to date in place, instead of
@@ -551,6 +703,7 @@ pub fn spawn_backup_update(app: AppHandle, task_id: String, src: PathBuf, backup
             copied_bytes: 0,
             total_files: 0,
             total_bytes: 0,
+            left_out: 0,
             last_emit: Instant::now(),
         };
         if let Err(e) = scan(&src, true, &mut state.total_files, &mut state.total_bytes) {
@@ -562,6 +715,10 @@ pub fn spawn_backup_update(app: AppHandle, task_id: String, src: PathBuf, backup
 
         let new_db_dir = backup.join(".cronostream-update.partial");
         let outcome = prepare_update_database(&src, &new_db_dir)
+            .and_then(|_| {
+                let snapshot = crate::project::open_project_db(&new_db_dir)?;
+                crate::folder_tidy::follow_moves(&src, &backup, &snapshot, &cancel)
+            })
             .and_then(|_| copy_recursive(&src, &backup, &mut state).map_err(|e| crate::trf!("Kopieren fehlgeschlagen: {e}", e = e)))
             .and_then(|outcome| match outcome {
                 CopyOutcome::Cancelled => Ok(CopyOutcome::Cancelled),
@@ -620,7 +777,7 @@ fn swap_in_database(src: &Path, backup: &Path, new_db_dir: &Path) -> Result<(), 
             .map_err(|e| crate::trf!("Konnte die bisherige Datenbank der Sicherung nicht aufbewahren: {e}", e = e))?;
     }
     let current = backup.join(crate::project::DB_FILENAME);
-    fs::rename(new_db_dir.join(crate::project::DB_FILENAME), &current).map_err(|e| crate::trf!("Konnte die fertige Kopie nicht umbenennen: {e}", e = e))?;
+    crate::safe_io::rename_patiently(&new_db_dir.join(crate::project::DB_FILENAME), &current, crate::safe_io::FILE_PATIENCE).map_err(|e| crate::trf!("Konnte die fertige Kopie nicht umbenennen: {e}", e = e))?;
     crate::safe_io::sync_dir(backup);
     Ok(())
 }
@@ -628,6 +785,58 @@ fn swap_in_database(src: &Path, backup: &Path, new_db_dir: &Path) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stream_is_used_together_or_alone() {
+        let root = std::env::temp_dir().join(format!("cronostream-uses-{}", uuid::Uuid::new_v4()));
+        let (a, b) = (root.join("a"), root.join("b"));
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        let tasks = CopyTasks::default();
+
+        let (first, _) = tasks.register(&[&a]).unwrap();
+        let (second, _) = tasks.register(&[&a, &b]).unwrap();
+        for kind in [UseKind::Tidy, UseKind::Delete] {
+            assert!(tasks.register_as("x", &[&a], kind).is_err());
+            assert!(tasks.register_as("x", &[&b.join("..").join("b")], kind).is_err());
+        }
+        tasks.unregister(&second);
+        tasks.register_as("tidy", &[&b], UseKind::Tidy).unwrap();
+        assert!(tasks.register(&[&b]).is_err());
+        assert!(tasks.register(&[&a]).is_ok(), "another stream is not concerned");
+        tasks.unregister("tidy");
+        assert!(tasks.register(&[&b]).is_ok());
+
+        tasks.unregister(&first);
+        assert!(!tasks.is_idle());
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_file_counts_as_the_file_and_the_time_is_kept() {
+        let root = std::env::temp_dir().join(format!("cronostream-links-{}", uuid::Uuid::new_v4()));
+        let src = root.join("src");
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::write(root.join("elsewhere.txt"), "12345").unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere.txt"), src.join("file")).unwrap();
+        std::os::unix::fs::symlink(&root, src.join("folder")).unwrap();
+        std::os::unix::fs::symlink(root.join("nowhere"), src.join("dead")).unwrap();
+
+        let (mut files, mut bytes) = (0, 0);
+        scan(&src, true, &mut files, &mut bytes).unwrap();
+        assert_eq!((files, bytes), (1, 5));
+
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        fs::File::open(root.join("elsewhere.txt")).unwrap().set_modified(old).unwrap();
+        let copy = root.join("copy.txt");
+        fs::copy(src.join("file"), &copy).unwrap();
+        fs::set_permissions(&copy, std::os::unix::fs::PermissionsExt::from_mode(0o444)).unwrap();
+        keep_modified_time(&src.join("file"), &copy);
+        assert_eq!(fs::metadata(&copy).unwrap().modified().unwrap(), old);
+        assert!(is_up_to_date(&src.join("file"), &copy));
+        fs::remove_dir_all(&root).ok();
+    }
 
     fn scratch() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("cronostream-copy-{}", uuid::Uuid::new_v4()));
@@ -969,6 +1178,25 @@ mod tests {
             .query_row("SELECT stored_path FROM diary_attachments WHERE id = 'att'", [], |row| row.get(0))
             .unwrap();
         assert_eq!(stored, new_root.join("diary/d1/anhang/Re_ Foto.jpg").to_string_lossy());
+        fs::remove_dir_all(&root).ok();
+    }
+
+    /// A copy that only lacks its name stays, and the message says where.
+    #[cfg(unix)]
+    #[test]
+    fn a_finished_copy_that_cannot_be_renamed_is_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch();
+        let staging = root.join("Kopie.partial");
+        fs::create_dir(&staging).unwrap();
+        fs::write(staging.join("a.jpg"), b"a").unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o555)).unwrap();
+        let message = give_final_name(&staging, &root.join("Kopie")).unwrap_err();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(message.contains("Kopie.partial"), "{message}");
+        assert!(staging.join("a.jpg").is_file());
+        give_final_name(&staging, &root.join("Kopie")).unwrap();
+        assert!(root.join("Kopie/a.jpg").is_file());
         fs::remove_dir_all(&root).ok();
     }
 

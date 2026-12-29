@@ -144,6 +144,11 @@ fn activate_project(
     project::adopt_legacy_db(&path);
     let conn = project::open_project_db(&path)?;
     lock::acquire(&path)?;
+    // A tidy of the folders cut short by a crash is finished here, before
+    // anything reads the paths. The stream opens either way.
+    if let Err(e) = crate::folder_tidy::recover(&conn, &path) {
+        eprintln!("Aufräumen der Ordner nicht abgeschlossen: {e}");
+    }
 
     // From here on the lock is ours: every way out that does not end with
     // the stream open has to give it back, or the stream counts as "open

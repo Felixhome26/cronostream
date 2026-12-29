@@ -409,7 +409,7 @@ pub fn set_setting_scope(
     scope: String,
 ) -> Result<(), String> {
     if scope != app_settings::SCOPE_PROJECT && scope != app_settings::SCOPE_APP {
-        return Err(format!("Unbekannter Geltungsbereich: {scope}"));
+        return Err(crate::i18n::tr("Unbekannter Geltungsbereich.").to_string());
     }
     ensure_known_setting(&key)?;
     let guard = state.lock().map_err(|e| e.to_string())?;

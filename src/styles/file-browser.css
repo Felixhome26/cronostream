@@ -129,7 +129,13 @@
    view's own name, where there is nothing to switch between) on the left,
    the confirm action on the right. Replaces the full-width strip that used
    to hold nothing but the "Fertig" button. */
+.file-browser__view-header > .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .file-browser__view-header {
+  container-type: inline-size;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -153,7 +159,9 @@
 .file-browser__view-header-left {
   display: flex;
   align-items: center;
-  gap: 1rem;
+  /* Tabs and sort order take a second row when one is too short. */
+  flex-wrap: wrap;
+  gap: 0 1rem;
   min-width: 0;
   flex: 1;
 }
@@ -193,6 +201,13 @@
   font-size: 0.85rem;
 }
 
+/* No room beside the tabs: rather no hint than its first two letters. */
+@container (max-width: 76rem) {
+  .file-browser__tabs ~ .file-browser__tab-hint {
+    display: none;
+  }
+}
+
 /* Pane-edge toolbars. Every view that has one gets the same height,
    padding and gap, so switching between them doesn't shift the content
    below by a few pixels each time — the row reads as one persistent piece
@@ -214,9 +229,15 @@
   border-bottom: 1px solid var(--cs-border-strong);
 }
 
+/* Without any control in it the row is only an empty band. */
+.file-browser__toolbar:empty {
+  display: none;
+}
+
 .file-browser__path {
   flex: 1;
-  min-width: 0;
+  /* Rather a second row than a path of two characters. */
+  min-width: 9rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -270,11 +291,14 @@
    chrome, so it never competes with the phase navigation beside it. */
 .file-browser__tabs {
   display: flex;
-  gap: 0.25rem;
+  flex-wrap: wrap;
+  gap: 0 0.25rem;
   align-self: stretch;
 }
 
 .file-browser__tab {
+  min-height: 2.4rem;
+  white-space: nowrap;
   background: none;
   border: none;
   /* Reserved on every tab, transparent until active, so switching tabs
@@ -1278,11 +1302,10 @@
   font-size: 0.7em;
 }
 
+/* Position and height come from ToolbarDropdown.tsx. */
 .toolbar-dropdown__menu {
-  position: absolute;
-  top: calc(100% + 0.3rem);
-  left: 0;
-  min-width: 100%;
+  position: fixed;
+  overflow-y: auto;
   background-color: var(--cs-surface);
   border: 1px solid var(--cs-border-strong);
   border-radius: 10px;

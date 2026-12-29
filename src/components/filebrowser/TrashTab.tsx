@@ -1,5 +1,6 @@
 import { invoke } from "../../busy";
 import { t, tCount } from "../../i18n";
+import { deletionMessage } from "../../utils/deletionMessage";
 import { useConfirm } from "../../ConfirmContext";
 import ProjectFilesView, { type ProjectFilesActionContext } from "./ProjectFilesView";
 import ToolbarDropdown from "./ToolbarDropdown";
@@ -73,7 +74,7 @@ export default function TrashTab({ onDataChanged }: Props) {
             if (!confirmed) return;
             void ctx.run(
               (operationId) => invoke<number>("delete_item_files_only", { itemIds, operationId }),
-              (deleted) => `${t("trash.deleteFilesToast")} (${deleted})`,
+              (deleted) => deletionMessage("trash.deleteFilesToast", deleted, itemIds.length),
               { label: t("trash.deleteFilesButton"), total: itemIds.length },
             );
           }}
@@ -94,7 +95,7 @@ export default function TrashTab({ onDataChanged }: Props) {
             if (!confirmed) return;
             void ctx.run(
               (operationId) => invoke<number>("purge_items_and_log", { itemIds, operationId }),
-              (purged) => `${t("trash.purgedToast")} (${purged})`,
+              (purged) => deletionMessage("trash.purgedToast", purged, itemIds.length),
               { label: t("trash.purgeButton"), total: itemIds.length },
             );
           }}

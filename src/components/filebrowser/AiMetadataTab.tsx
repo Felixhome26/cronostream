@@ -4,7 +4,7 @@ import { writeText as writeClipboardText, readText as readClipboardText } from "
 import { confidenceLabel, t, tn } from "../../i18n";
 import type { ActionLogEntry, AiApplyEntry, AiApplyResult, AiSuggestion } from "../../types";
 import { combineDateWithTimeOfDay, toDateOnlyValue } from "../../utils/datetime";
-import { useToast } from "../../ToastContext";
+import { useViewToast } from "../../ToastContext";
 import { useProgress } from "../../ProgressContext";
 import AiSuggestionDetail from "./AiSuggestionDetail";
 import AiFileSelectStep from "./AiFileSelectStep";
@@ -51,7 +51,7 @@ interface Props {
 }
 
 export default function AiMetadataTab({ restrictToIds, onClose }: Props) {
-  const showToast = useToast();
+  const showToast = useViewToast();
   const { startOperation, finishOperation } = useProgress();
   const [step, setStep] = useState<Step>("select");
   const [toast, setToast] = useState<string | null>(null);

@@ -8,9 +8,8 @@ use walkdir::WalkDir;
 
 /// Shared safety cap for every unbounded recursive directory walk in the
 /// app (the disk-wide search in `disk_search.rs` and the grid's "show
-/// subfolder files" toggle below) — see `disk_search`'s doc comment on its
-/// own re-export of this constant for the 2026-10-13 incident that made it
-/// necessary. Defined here, not in `disk_search.rs`, since `disk_search`
+/// subfolder files" toggle below) — see `disk_search::walk`'s doc comment for
+/// the 2026-10-13 incident that made it necessary. Defined here, not in `disk_search.rs`, since `disk_search`
 /// already depends on this module and not the other way around.
 pub(crate) const MAX_WALK_ENTRIES: usize = 200_000;
 
@@ -66,30 +65,37 @@ const AUDIO_EXTS: &[&str] = &["mp3", "wav", "m4a", "flac", "ogg", "aac", "wma", 
 const DOCUMENT_EXTS: &[&str] = &["pdf", "docx", "doc", "odt", "rtf", "txt", "csv", "xls", "xlsx"];
 const EMAIL_EXTS: &[&str] = &["eml", "msg"];
 
-pub fn classify(path: &Path) -> FileKind {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_lowercase())
-        .unwrap_or_default();
+/// The kind a file name alone gives away; `None` for an extension in none of
+/// the lists (or none at all).
+pub fn kind_by_extension(path: &Path) -> Option<FileKind> {
+    let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()).unwrap_or_default();
+    let is_in = |list: &[&str]| list.contains(&ext.as_str());
 
-    if IMAGE_EXTS.contains(&ext.as_str()) {
-        FileKind::Image
-    } else if VIDEO_EXTS.contains(&ext.as_str()) {
-        FileKind::Video
-    } else if AUDIO_EXTS.contains(&ext.as_str()) {
-        FileKind::Audio
-    } else if DOCUMENT_EXTS.contains(&ext.as_str()) {
-        FileKind::Document
-    } else if EMAIL_EXTS.contains(&ext.as_str()) {
-        FileKind::Email
-    } else if crate::email::looks_like_email(path) {
-        // Reached only for an extension that isn't recognised by any list
-        // above (including none at all) — i.e. exactly the files that
-        // would otherwise fall through to `Other`. Mail clients commonly
-        // drop a dragged message with no extension at all (see the two
-        // test files this was built against), so sniffing the header
-        // block is the only way to catch those.
+    if is_in(IMAGE_EXTS) {
+        Some(FileKind::Image)
+    } else if is_in(VIDEO_EXTS) {
+        Some(FileKind::Video)
+    } else if is_in(AUDIO_EXTS) {
+        Some(FileKind::Audio)
+    } else if is_in(DOCUMENT_EXTS) {
+        Some(FileKind::Document)
+    } else if is_in(EMAIL_EXTS) {
+        Some(FileKind::Email)
+    } else {
+        None
+    }
+}
+
+pub fn classify(path: &Path) -> FileKind {
+    kind_by_extension(path).unwrap_or_else(|| kind_by_content(path))
+}
+
+/// Opens the file, so only for those `kind_by_extension` cannot tell. Mail
+/// clients commonly drop a dragged message with no extension at all (see the
+/// two test files this was built against), so sniffing the header block is
+/// the only way to catch those.
+pub fn kind_by_content(path: &Path) -> FileKind {
+    if crate::email::looks_like_email(path) {
         FileKind::Email
     } else {
         FileKind::Other
@@ -144,6 +150,13 @@ pub fn can_add(path: &Path, kind: FileKind) -> bool {
     }
 }
 
+/// A name in an old encoding (Latin-1 from old CDs and Linux systems) cannot
+/// be passed around as text: the path the frontend gets back names no file.
+/// Shown, with the advice to rename it, but not addable.
+fn has_readable_name(name: &std::ffi::OsStr) -> bool {
+    name.to_str().is_some()
+}
+
 #[derive(Serialize, Clone, Debug)]
 pub struct DirEntryInfo {
     pub name: String,
@@ -189,18 +202,17 @@ pub fn list_dir(path: &Path) -> Result<DirListing, String> {
         let entry_path = entry.path();
         let file_name = entry.file_name().to_string_lossy().to_string();
 
-        // Skip hidden files/folders (dotfiles) and our own project internals.
-        if file_name.starts_with('.') {
-            continue;
-        }
-
         let metadata = match entry.metadata() {
             Ok(m) => m,
             Err(_) => continue,
         };
+        // Skip hidden files/folders and our own project internals.
+        if crate::system_files::is_hidden(&file_name, Some(&metadata)) {
+            continue;
+        }
         let is_dir = metadata.is_dir();
         let kind = if is_dir { None } else { Some(classify(&entry_path)) };
-        let can_add_file = kind.map(|k| can_add(&entry_path, k)).unwrap_or(false);
+        let can_add_file = has_readable_name(&entry.file_name()) && kind.is_some_and(|k| can_add(&entry_path, k));
 
         entries.push(DirEntryInfo {
             name: file_name,
@@ -238,7 +250,7 @@ pub fn list_dir(path: &Path) -> Result<DirListing, String> {
 /// is on.
 ///
 /// Same safety posture as the disk-wide search's own walk
-/// (`disk_search::build_full_index`): hidden files/folders skipped,
+/// (`disk_search::walk`): hidden files/folders skipped,
 /// `.same_file_system(true)` so a mountpoint buried in the tree is never
 /// wandered into, and capped at `MAX_WALK_ENTRIES` so an accidentally huge
 /// root (or one sitting on a mountpoint) is refused outright rather than
@@ -264,12 +276,7 @@ pub fn list_dir_recursive(
     let mut sent = 0usize;
     let mut last_sent_at = Instant::now();
 
-    for entry in WalkDir::new(path).min_depth(1).same_file_system(true).into_iter().filter_entry(|e| {
-        !e.file_name()
-            .to_str()
-            .map(|n| n.starts_with('.'))
-            .unwrap_or(false)
-    }) {
+    for entry in WalkDir::new(path).min_depth(1).same_file_system(true).into_iter().filter_entry(|e| !crate::system_files::skip_in_walk(e)) {
         if cancel.load(Ordering::Relaxed) {
             return Err("Abgebrochen.".to_string());
         }
@@ -292,7 +299,7 @@ pub fn list_dir_recursive(
             Err(_) => continue,
         };
         let kind = Some(classify(entry_path));
-        let can_add_file = kind.map(|k| can_add(entry_path, k)).unwrap_or(false);
+        let can_add_file = has_readable_name(entry.file_name()) && kind.is_some_and(|k| can_add(entry_path, k));
 
         entries.push(DirEntryInfo {
             name: file_name,

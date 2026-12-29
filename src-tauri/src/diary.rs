@@ -16,7 +16,7 @@
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
@@ -51,6 +51,8 @@ struct StagedAttachment {
     name: String,
     stored: PathBuf,
     kind: &'static str,
+    /// Where it was added from; `None` for a picture from the clipboard.
+    source: Option<String>,
 }
 
 pub(crate) fn entry_dir(project: &Path, id: &str) -> PathBuf {
@@ -134,7 +136,7 @@ fn stage_attachment(dir: &Path, input: &AttachmentInput) -> Result<StagedAttachm
 
     let kind = crate::items::kind_str(crate::fsbrowse::classify(&stored));
     let final_name = stored.file_name().and_then(|n| n.to_str()).unwrap_or(&name).to_string();
-    Ok(StagedAttachment { id: uuid::Uuid::new_v4().to_string(), name: final_name, stored, kind })
+    Ok(StagedAttachment { id: uuid::Uuid::new_v4().to_string(), name: final_name, stored, kind, source: input.path.clone() })
 }
 
 fn project_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -146,9 +148,8 @@ fn project_path(app: &AppHandle) -> Result<PathBuf, String> {
 /// Creates (`id` = None) or edits an entry in one go: text, timestamp, the
 /// attachments to drop and the ones to add. Returns the entry's id.
 ///
-/// Not written to the action log on edit — same reasoning as `update_note`,
-/// the text changes more often than the log should have to say so. Creating
-/// one is logged as an import so the Protokoll can take it off again.
+/// Creating one is logged as an import so the Protokoll can take it off
+/// again, a changed text or date as such.
 ///
 /// The file copying happens before the connection lock is taken: a pasted
 /// screenshot or a large attachment must not stall every other command.
@@ -195,12 +196,17 @@ pub async fn save_diary_entry(
         let entry_file = dir.join(ENTRY_FILE);
         let result = (|| -> Result<(), String> {
             std::fs::create_dir_all(&dir).map_err(|e| crate::trf!("Konnte Eintrag nicht anlegen: {e}", e = e))?;
-            crate::safe_io::write_durably(&entry_file, &text).map_err(|e| crate::trf!("Konnte Eintrag nicht speichern: {e}", e = e))?;
+            // Prepared here and put in place once the database has the new
+            // text: if saving fails, the two still agree.
+            let text_file = crate::safe_io::stage_durably(&entry_file, &text)
+                .map_err(|e| crate::trf!("Konnte Eintrag nicht speichern: {e}", e = e))?;
 
             let state = app.state::<AppStateHandle>();
             let guard = state.lock().map_err(|e| e.to_string())?;
             let conn = &guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?.conn;
-            write_entry(conn, &project, &id, is_new, &text, &timestamp, &entry_file, &remove_attachment_ids, &staged)
+            write_entry(conn, &project, &id, is_new, &text, &timestamp, &entry_file, &remove_attachment_ids, &staged)?;
+            put_text_file_in_place(text_file);
+            Ok(())
         })();
 
         if let Err(e) = result {
@@ -218,6 +224,34 @@ pub async fn save_diary_entry(
     .map_err(|e| crate::trf!("Hintergrund-Aufgabe fehlgeschlagen: {e}", e = e))?
 }
 
+/// The database has the text by now and is what counts; a text file that
+/// cannot be replaced is brought up to date by the next change.
+fn put_text_file_in_place(text_file: crate::safe_io::StagedFile) {
+    if let Err(e) = text_file.put_in_place() {
+        eprintln!("Tagebuch: Textdatei nicht ersetzt: {e}");
+    }
+}
+
+/// Gives an entry another text (undoing an edit). False if there is no such
+/// entry.
+pub(crate) fn put_text(conn: &Connection, project: &Path, id: &str, text: &str) -> Result<bool, String> {
+    let failed = |e: std::io::Error| crate::trf!("Konnte Eintrag nicht speichern: {e}", e = e);
+    let dir = entry_dir(project, id);
+    std::fs::create_dir_all(&dir).map_err(failed)?;
+    let text_file = crate::safe_io::stage_durably(&dir.join(ENTRY_FILE), text).map_err(failed)?;
+    let changed = conn
+        .execute(
+            "UPDATE items SET original_filename = ?1, extracted_text = ?2 WHERE id = ?3 AND file_type = ?4",
+            params![title_from_text(text), text, id, DIARY_KIND],
+        )
+        .map_err(|e| crate::trf!("Konnte Eintrag nicht speichern: {e}", e = e))?;
+    if changed == 0 {
+        return Ok(false);
+    }
+    put_text_file_in_place(text_file);
+    Ok(true)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn write_entry(
     conn: &Connection,
@@ -233,6 +267,7 @@ fn write_entry(
     let title = title_from_text(text);
     let mut deletions = PendingDeletions::default();
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let mut before: Option<(String, String, String)> = None;
 
     if is_new {
         tx.execute(
@@ -251,6 +286,14 @@ fn write_entry(
         )
         .map_err(|e| crate::trf!("Konnte Eintrag nicht speichern: {e}", e = e))?;
     } else {
+        before = tx
+            .query_row(
+                "SELECT COALESCE(extracted_text, ''), resolved_timestamp, timestamp_source FROM items WHERE id = ?1",
+                params![id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
         let changed = tx
             .execute(
                 "UPDATE items SET original_filename = ?1, resolved_timestamp = ?2, timestamp_source = 'manual',
@@ -288,8 +331,8 @@ fn write_entry(
         .map_err(|e| e.to_string())?;
     for s in staged {
         tx.execute(
-            "INSERT INTO diary_attachments (id, diary_id, original_filename, stored_path, file_type, position, added_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO diary_attachments (id, diary_id, original_filename, stored_path, file_type, position, added_at, source_path)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 s.id,
                 id,
@@ -297,7 +340,8 @@ fn write_entry(
                 s.stored.to_string_lossy().to_string(),
                 s.kind,
                 position,
-                chrono::Utc::now().to_rfc3339()
+                chrono::Utc::now().to_rfc3339(),
+                s.source
             ],
         )
         .map_err(|e| crate::trf!("Konnte Anhang nicht speichern: {e}", e = e))?;
@@ -310,6 +354,21 @@ fn write_entry(
     if is_new {
         let _ = action_log::record(conn, ActionType::Import, &[LogEntry::presence(id, &title)]);
     }
+    if let Some((old_text, old_timestamp, old_source)) = before {
+        let entry = |before: String, after: &str, before_source| LogEntry {
+            item_id: Some(id.to_string()),
+            label: title.clone(),
+            before_value: Some(before),
+            after_value: Some(after.to_string()),
+            before_source,
+        };
+        let _ = action_log::record_steps(conn, ActionType::DiaryEdit, &[entry(old_text, text, None)]);
+        // The dialog spells the same moment its own way, and to the minute.
+        let moment = |t: &str| chrono::DateTime::parse_from_rfc3339(t).ok().map(|t| t.timestamp().div_euclid(60));
+        if old_timestamp != timestamp && (moment(&old_timestamp).is_none() || moment(&old_timestamp) != moment(timestamp)) {
+            let _ = action_log::record(conn, ActionType::DateChange, &[entry(old_timestamp, timestamp, Some(old_source))]);
+        }
+    }
     Ok(())
 }
 
@@ -317,6 +376,7 @@ fn write_entry(
 pub fn get_diary_attachments(state: State<AppStateHandle>, id: String) -> Result<Vec<DiaryAttachment>, String> {
     let guard = state.lock().map_err(|e| e.to_string())?;
     let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
+    crate::privacy::ensure_visible(current, &id)?;
     let mut stmt = current
         .conn
         .prepare(
@@ -367,6 +427,78 @@ pub(crate) fn purge_diary_files(conn: &Connection, id: &str, stored_path: &str, 
     }
 }
 
+/// Where an entry's attachments lie.
+pub(crate) fn attachment_paths(conn: &Connection, id: &str) -> Vec<String> {
+    let Ok(mut stmt) = conn.prepare("SELECT stored_path FROM diary_attachments WHERE diary_id = ?1") else {
+        return Vec::new();
+    };
+    stmt.query_map(params![id], |row| row.get(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
+}
+
+/// Whether a stored path is the text file of a diary entry. Such a file can
+/// always be brought back, since its text is in the database.
+pub(crate) fn is_entry_file(stored_path: &Path) -> bool {
+    stored_path.file_name().is_some_and(|name| name == ENTRY_FILE)
+        && stored_path.ancestors().nth(2).and_then(Path::file_name).is_some_and(|name| name == "diary")
+}
+
+/// Puts a diary entry back on the timeline, writing its text file anew from
+/// the database if it is gone. `Ok(None)` if `id` is no diary entry,
+/// otherwise the names of attachments that are neither in the stream nor
+/// where they were once added from.
+pub(crate) fn revive_entry(conn: &Connection, project: &Path, id: &str) -> Result<Option<Vec<String>>, String> {
+    let text: Option<Option<String>> = conn
+        .query_row(
+            "SELECT extracted_text FROM items WHERE id = ?1 AND file_type = ?2",
+            params![id, DIARY_KIND],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some(text) = text else { return Ok(None) };
+
+    let dir = entry_dir(project, id);
+    let entry_file = dir.join(ENTRY_FILE);
+    if !entry_file.is_file() {
+        std::fs::create_dir_all(&dir).map_err(|e| crate::trf!("Konnte Eintrag nicht anlegen: {e}", e = e))?;
+        crate::safe_io::write_durably(&entry_file, text.unwrap_or_default())
+            .map_err(|e| crate::trf!("Konnte Eintrag nicht speichern: {e}", e = e))?;
+    }
+    conn.execute(
+        "UPDATE items SET stored_path = ?1, removed_at = NULL WHERE id = ?2",
+        params![entry_file.to_string_lossy(), id],
+    )
+    .map_err(|e| crate::trf!("Konnte Eintrag nicht aktualisieren: {e}", e = e))?;
+
+    let attachments: Vec<(String, String, String, Option<String>)> = {
+        let mut stmt = conn
+            .prepare("SELECT id, original_filename, stored_path, source_path FROM diary_attachments WHERE diary_id = ?1 ORDER BY position")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?
+    };
+    let mut missing = Vec::new();
+    for (attachment_id, name, stored, source) in attachments {
+        if Path::new(&stored).is_file() {
+            continue;
+        }
+        let input = AttachmentInput { path: source, name: name.clone(), data_base64: None };
+        let back = input.path.is_some().then(|| stage_attachment(&dir.join(ATTACHMENT_DIR), &input));
+        let Some(Ok(staged)) = back else {
+            missing.push(name);
+            continue;
+        };
+        conn.execute(
+            "UPDATE diary_attachments SET stored_path = ?1 WHERE id = ?2",
+            params![staged.stored.to_string_lossy(), attachment_id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(Some(missing))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -382,5 +514,42 @@ mod tests {
     fn title_is_first_nonempty_line() {
         assert_eq!(title_from_text("\n  Hallo Welt\nzweite Zeile"), "Hallo Welt");
         assert_eq!(title_from_text("   "), "Tagebucheintrag");
+    }
+
+    #[test]
+    fn a_lost_entry_file_is_written_anew_from_the_database() {
+        let project = std::env::temp_dir().join(format!("cronostream-diary-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&project).unwrap();
+        let conn = crate::project::open_project_db(&project).unwrap();
+        let source = project.join("quelle.txt");
+        std::fs::write(&source, "Anhang").unwrap();
+        let dir = entry_dir(&project, "e");
+        let entry_file = dir.join(ENTRY_FILE);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&entry_file, "Hallo").unwrap();
+        let staged: Vec<_> = ["bleibt.txt", "weg.txt"]
+            .iter()
+            .map(|name| {
+                let input = AttachmentInput {
+                    path: Some(source.to_string_lossy().into_owned()),
+                    name: name.to_string(),
+                    data_base64: None,
+                };
+                stage_attachment(&dir.join(ATTACHMENT_DIR), &input).unwrap()
+            })
+            .collect();
+        write_entry(&conn, &project, "e", true, "Hallo", "2020-01-01T12:00:00Z", &entry_file, &[], &staged).unwrap();
+        conn.execute("UPDATE diary_attachments SET source_path = NULL WHERE original_filename = 'weg.txt'", []).unwrap();
+        conn.execute("UPDATE items SET removed_at = '2024-01-01T00:00:00Z'", []).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert!(is_entry_file(&entry_file) && !is_entry_file(&source));
+        assert_eq!(revive_entry(&conn, &project, "e").unwrap(), Some(vec!["weg.txt".to_string()]));
+        assert_eq!(std::fs::read_to_string(&entry_file).unwrap(), "Hallo");
+        let live: i64 = conn.query_row("SELECT COUNT(*) FROM items WHERE removed_at IS NULL", [], |r| r.get(0)).unwrap();
+        assert_eq!(live, 1);
+        assert_eq!(attachment_paths(&conn, "e").iter().filter(|p| Path::new(p).is_file()).count(), 1);
+        assert_eq!(revive_entry(&conn, &project, "gibt es nicht").unwrap(), None);
+        std::fs::remove_dir_all(&project).ok();
     }
 }

@@ -312,6 +312,7 @@ fn store_fingerprints(conn: &Connection, fingerprints: &[(String, String)]) -> R
 #[tauri::command]
 pub async fn check_archive(app: AppHandle, deep: bool, operation_id: String) -> Result<ArchiveReport, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _in_use = crate::copy_task::use_open_stream(&app)?;
         let state = app.state::<AppStateHandle>();
         let (project_root, rows, attachments, hidden) = {
             let guard = state.lock().map_err(|e| e.to_string())?;
@@ -375,7 +376,7 @@ fn regenerate_one(stored: &Path, thumb: &Path, kind: &str, frame_percent: f64) -
                 if written == thumb {
                     Ok(())
                 } else {
-                    std::fs::rename(&written, thumb).map_err(|e| e.to_string())
+                    std::fs::rename(&written, thumb).map_err(crate::os_error::message)
                 }
             })
         }
@@ -390,6 +391,7 @@ fn regenerate_one(stored: &Path, thumb: &Path, kind: &str, frame_percent: f64) -
 #[tauri::command]
 pub async fn regenerate_thumbnails(app: AppHandle, operation_id: String) -> Result<usize, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _in_use = crate::copy_task::use_open_stream(&app)?;
         let state = app.state::<AppStateHandle>();
         let (project_root, rows, hidden, frame_percent) = {
             let guard = state.lock().map_err(|e| e.to_string())?;
@@ -445,6 +447,7 @@ pub async fn regenerate_thumbnails(app: AppHandle, operation_id: String) -> Resu
 #[tauri::command]
 pub async fn regenerate_item_thumbnail(app: AppHandle, id: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _in_use = crate::copy_task::use_open_stream(&app)?;
         let state = app.state::<AppStateHandle>();
         let (project_root, original_filename, stored, thumb, kind, percent, meta) = {
             let guard = state.lock().map_err(|e| e.to_string())?;

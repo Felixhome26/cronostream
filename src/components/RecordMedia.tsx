@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Channel } from "@tauri-apps/api/core";
 import { invoke } from "../busy";
+import { isConfirmOpen, useConfirm } from "../ConfirmContext";
 import { t } from "../i18n";
 import { useToast } from "../ToastContext";
+import { useUnsavedWork } from "../UnsavedWork";
 import type { AddItemsResult, DatedPath } from "../types";
 import { formatDateTime } from "../utils/datetime";
 import { notifyDuplicatesFound } from "../utils/duplicateImportToast";
@@ -99,6 +101,7 @@ interface Props {
 /// the media server like any other item.
 export default function RecordMedia({ mode, onAdded, onToast, onClose, onDuplicatesFound }: Props) {
   const showToast = useToast();
+  const confirm = useConfirm();
   const [phase, setPhase] = useState<Phase>("checking");
   const [error, setError] = useState<string | null>(null);
   const [ffmpeg, setFfmpeg] = useState<FfmpegStatus | null>(null);
@@ -113,6 +116,9 @@ export default function RecordMedia({ mode, onAdded, onToast, onClose, onDuplica
   /// A start/pause/stop is on its way to the backend (restarting ffmpeg
   /// takes a moment) — the buttons wait for it rather than queueing more.
   const [pending, setPending] = useState(false);
+  /// The recording is over but could not be put together (the disk is full,
+  /// say). Its parts are still there until the dialog closes.
+  const [unfinished, setUnfinished] = useState(false);
 
   const liveImgRef = useRef<HTMLImageElement | null>(null);
   const frameUrlRef = useRef<string | null>(null);
@@ -319,13 +325,33 @@ export default function RecordMedia({ mode, onAdded, onToast, onClose, onDuplica
   useEffect(() => {
     function onKeyDown(ev: KeyboardEvent) {
       if (ev.key !== "Escape") return;
+      if (isConfirmOpen()) return;
       if (phase === "recording" || phase === "paused" || phase === "saving" || phase === "installing") return;
       ev.stopPropagation();
-      onClose();
+      void requestClose();
     }
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [phase, onClose]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, onClose, takePath, unfinished]);
+
+  useUnsavedWork(takePath !== null || unfinished || phase === "recording" || phase === "paused");
+
+  /// Closes the dialog; a finished take that was not added is asked about
+  /// first, and its file goes with it.
+  async function requestClose() {
+    if (takePath || unfinished) {
+      const yes = await confirm({
+        title: t("record.discardTitle"),
+        body: t("record.discardBody"),
+        confirmLabel: t("record.discardConfirm"),
+        countdownSeconds: 0,
+      });
+      if (!yes) return;
+      if (takePath) void invoke("discard_recording", { path: takePath }).catch(() => {});
+    }
+    onClose();
+  }
 
   async function start() {
     setError(null);
@@ -360,10 +386,16 @@ export default function RecordMedia({ mode, onAdded, onToast, onClose, onDuplica
   }
 
   async function stop() {
+    setError(null);
     setPhase("starting");
     setPending(true);
     try {
-      const path = await invoke<string>("capture_stop");
+      const { path, error: failure } = await invoke<{ path: string | null; error: string | null }>("capture_stop");
+      setUnfinished(path === null);
+      if (path === null) {
+        setError(`${failure ?? t("record.startError")} ${t("record.partsKept")}`);
+        return;
+      }
       setTakePath(path);
       setTakeUrl(await mediaUrl(path));
       // Pre-fill a name so saving is one click; the user can still overwrite it.
@@ -493,7 +525,7 @@ export default function RecordMedia({ mode, onAdded, onToast, onClose, onDuplica
       return (
         <div className="record-modal__error">
           <div className="record-modal__error-text">{error}</div>
-          <button className="btn" onClick={() => void checkFfmpeg()}>
+          <button className="btn" onClick={() => void (unfinished ? stop() : checkFfmpeg())} disabled={pending}>
             {t("record.retry")}
           </button>
         </div>
@@ -542,7 +574,7 @@ export default function RecordMedia({ mode, onAdded, onToast, onClose, onDuplica
           <div className="record-modal__title">{title}</div>
           <button
             className="icon-btn"
-            onClick={onClose}
+            onClick={() => void requestClose()}
             disabled={isRecording || busy}
             title={t("record.close")}
             aria-label={t("record.close")}

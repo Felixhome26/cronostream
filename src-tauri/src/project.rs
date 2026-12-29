@@ -165,6 +165,7 @@ fn create_project_at(project_path: &Path, name: &str) -> Result<ProjectInfo, Str
     conn.execute_batch(SCHEMA)
         .map_err(|e| crate::trf!("Konnte Datenbankschema nicht anlegen: {e}", e = e))?;
     settings::set(&conn, PROJECT_NAME_KEY, name)?;
+    crate::folder_layout::save_default(&conn)?;
 
     Ok(ProjectInfo {
         path: project_path.to_string_lossy().to_string(),
@@ -194,6 +195,16 @@ pub fn project_info(conn: &Connection, project_path: &Path) -> ProjectInfo {
         path: project_path.to_string_lossy().to_string(),
         name,
     }
+}
+
+/// The name a stream in this folder goes by, to suggest it when restoring a
+/// backup: the folder of a renamed stream keeps its old name. Opened for
+/// reading only, since a backup is not to be changed by looking at it.
+#[tauri::command(async)]
+pub fn stream_name_in(path: String) -> Option<String> {
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(db_path(Path::new(&path)), flags).ok()?;
+    settings::get(&conn, PROJECT_NAME_KEY).ok().flatten().filter(|name| !name.trim().is_empty())
 }
 
 #[cfg(test)]

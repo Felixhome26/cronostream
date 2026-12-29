@@ -1,3 +1,4 @@
+import { foldForSearch } from "../utils/searchText";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "../busy";
@@ -5,7 +6,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { LANGUAGES, LANGUAGE_NATIVE_NAMES, currentLanguage, quoted, setLanguage, t } from "../i18n";
 import { setTheme, useTheme } from "../theme";
 import type { OpenPrecheckResult, OpenProjectResult, ProjectInfo, RecentProjectEntry } from "../types";
-import CopyProgress from "./CopyProgress";
+import CopyProgress, { copiedMessage } from "./CopyProgress";
 import DeleteStreamDialog, { formatBytes } from "./DeleteStreamDialog";
 import DeletedStreamsDialog from "./DeletedStreamsDialog";
 import { useToast } from "../ToastContext";
@@ -97,6 +98,15 @@ export default function StartScreen({ onProjectOpened, onOpeningChange }: StartS
 
   useEffect(() => {
     refreshRecent(true);
+  }, []);
+
+  useEffect(() => {
+    invoke<boolean>("take_waiting_list_lost")
+      .then((lost) => {
+        if (lost) showToast(t("start.waitingListLost"), { durationMs: 15000 });
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // The "Wiederherstellen & Papierkorb" menu closes on Escape like the
@@ -366,7 +376,9 @@ export default function StartScreen({ onProjectOpened, onOpeningChange }: StartS
     if (!picked || Array.isArray(picked)) return;
     const folder = picked.split(/[\\/]/).filter(Boolean).pop() ?? t("start.namePlaceholder");
     // Backups are named "<name>-Backup-<date>_<time>"; suggest the plain name.
-    const guessedName = folder.replace(/-Backup-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$/, "") || folder;
+    // Rather its own name, though: a renamed stream keeps its old folder.
+    const ownName = await invoke<string | null>("stream_name_in", { path: picked }).catch(() => null);
+    const guessedName = ownName ?? (folder.replace(/-Backup-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$/, "") || folder);
     setDuplicateSourcePath(picked);
     setDuplicateName(guessedName);
     setDuplicateError(null);
@@ -409,9 +421,9 @@ export default function StartScreen({ onProjectOpened, onOpeningChange }: StartS
     }
   }
 
-  function handleCopyDone(resultPath: string | null) {
+  function handleCopyDone(resultPath: string | null, leftOut: number) {
     setActiveCopyTask(null);
-    showToast(t("start.restoreSuccessToast"));
+    showToast(copiedMessage(t("start.restoreSuccessToast"), leftOut));
     refreshRecent();
     if (resultPath) void handleOpenRecent(resultPath);
   }
@@ -530,7 +542,7 @@ export default function StartScreen({ onProjectOpened, onOpeningChange }: StartS
                 .filter(
                   (entry) =>
                     recent.length <= SEARCH_MIN_PROJECTS ||
-                    entry.name.toLowerCase().includes(search.trim().toLowerCase()),
+                    foldForSearch(entry.name).includes(foldForSearch(search.trim())),
                 )
                 .map((entry) => (
                   <div
@@ -796,6 +808,7 @@ export default function StartScreen({ onProjectOpened, onOpeningChange }: StartS
             showToast(
               `${t("start.deletedToast")} ${quoted(outcome.name)} – ${formatBytes(outcome.freedBytes)} ${t("start.freedSuffix")}`,
             );
+            if (outcome.leftover) showToast(`${t("start.leftover")} ${quoted(outcome.leftover)}`, { durationMs: 15000 });
             void refreshRecent();
           }}
         />

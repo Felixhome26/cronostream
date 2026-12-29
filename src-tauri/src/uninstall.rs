@@ -134,7 +134,8 @@ fn platform_name() -> &'static str {
 
 /// The app's folders on this system, each with its kind. On Linux the data
 /// and local data folder are the same, on Windows the local data and cache
-/// folder; `collect_targets` drops the doubles.
+/// folder; `collect_targets` drops the doubles, and what lies inside another
+/// folder of the list, like the caches on Windows.
 fn app_folders(app: &AppHandle) -> Vec<(&'static str, PathBuf)> {
     let paths = app.path();
     let mut folders = Vec::new();
@@ -145,8 +146,8 @@ fn app_folders(app: &AppHandle) -> Vec<(&'static str, PathBuf)> {
         folders.push(("webview", dir));
     }
     // The preview and playback caches (`preview_cache.rs`, `playback_compat.rs`).
-    if let Some(cache) = dirs::cache_dir() {
-        folders.push(("cache", cache.join("cronostream")));
+    if let Some(cache) = crate::app_cache::dir() {
+        folders.push(("cache", cache));
     }
     folders.push(("recordings", crate::record_commands::staging_root()));
     // Left over under the former name if a folder couldn't be taken over
@@ -181,7 +182,9 @@ fn collect_targets(app: &AppHandle) -> Vec<(&'static str, PathBuf)> {
         }
     }
     let mut seen = HashSet::new();
-    targets.retain(|(_, path)| exists(path) && seen.insert(path.clone()));
+    targets.retain(|(_, path)| {
+        exists(path) && !path.ancestors().any(|dir| seen.contains(dir)) && seen.insert(path.clone())
+    });
     targets
 }
 
@@ -373,7 +376,8 @@ fn spawn_cleanup_after_exit(_paths: &[PathBuf]) -> std::io::Result<()> {
     Err(std::io::Error::other("not on unix"))
 }
 
-#[cfg(test)]
+// Unix paths, and only the Linux uninstall deletes by path.
+#[cfg(all(test, unix))]
 mod tests {
     use super::is_own_path;
     use std::path::Path;

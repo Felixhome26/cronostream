@@ -447,6 +447,26 @@
   cursor: default;
 }
 
+.dt-input.dt-input--wrong {
+  position: relative;
+  border-color: var(--cs-danger);
+  color: var(--cs-danger);
+}
+
+.dt-input__wrong {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 0.25rem);
+  left: 0;
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--cs-danger);
+  border-radius: 8px;
+  background-color: var(--cs-surface);
+  font-size: 0.78rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .dt-input__sep {
   color: var(--cs-text-muted);
   padding: 0 0.1em;

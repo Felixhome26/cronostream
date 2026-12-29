@@ -77,8 +77,10 @@
 .toast-stack {
   position: fixed;
   bottom: 1.5rem;
-  left: 50%;
-  transform: translateX(-50%);
+  /* Edge to edge: centred with left: 50%, a toast only ever got half the
+     window and broke into five lines in a small one. */
+  left: 1rem;
+  right: 1rem;
   display: flex;
   flex-direction: column-reverse;
   align-items: center;
@@ -91,6 +93,8 @@
   display: flex;
   align-items: center;
   gap: 0.9rem;
+  max-width: min(100%, 48rem);
+  overflow-wrap: anywhere;
   background-color: var(--cs-surface-hover);
   border: 1px solid var(--cs-border-strong);
   border-radius: var(--cs-radius);
@@ -146,6 +150,12 @@
   pointer-events: none;
 }
 
+/* The tab in view shows the same progress itself; the card would only cover
+   its text. Back over the timeline, or beside a second operation, it stays. */
+body:has(.browser-overlay:not(.browser-overlay--peek) .folders-tab__progress) .progress-indicator:only-child {
+  display: none;
+}
+
 .progress-indicator {
   width: 16rem;
   background-color: var(--cs-surface-hover);
@@ -167,13 +177,8 @@
   margin-bottom: 0.3rem;
 }
 
-.progress-indicator__status {
-  display: block;
+.progress-indicator .progress-status {
   font-size: 0.78rem;
-  color: var(--cs-text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* ---------- Project-opening overlay (see App.tsx) ---------- */
@@ -193,12 +198,12 @@
 }
 
 /* Global "still working" pill (see busy.tsx). Bottom right, clear of the
-   centered toast stack, and above every modal layer, since most slow
+   centered toast stack and of the round buttons in that corner, and above every modal layer, since most slow
    actions are started from inside one. Not interactive. */
 .busy-indicator {
   position: fixed;
   right: 1.5rem;
-  bottom: 1.5rem;
+  bottom: 6rem;
   z-index: 95;
   display: flex;
   align-items: center;

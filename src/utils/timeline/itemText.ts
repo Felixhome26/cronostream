@@ -89,7 +89,7 @@ export function emailSenderAddress(sender: string | null): string | null {
 }
 
 export function formatAttachmentSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${formatDecimal(bytes / (1024 * 1024), 1)} MB`;
+  if (bytes < 1024) return `${bytes}\u00a0B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)}\u00a0KB`;
+  return `${formatDecimal(bytes / (1024 * 1024), 1)}\u00a0MB`;
 }

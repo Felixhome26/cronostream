@@ -3,6 +3,7 @@ import { invoke } from "../busy";
 import { formatDecimal, t, tn } from "../i18n";
 import { useWindowKeydown } from "../hooks/useWindowKeydown";
 import type { DeletionOutcome, DeletionPreview } from "../types";
+import { SteadyLabel } from "./ProgressStatus";
 
 /// How long the final button stays locked. Short enough not to feel like a
 /// punishment, long enough that the click can't be the tail end of the
@@ -25,7 +26,7 @@ export function formatBytes(bytes: number): string {
     value /= 1024;
     unit++;
   }
-  return `${formatDecimal(value, value < 10 && unit > 0 ? 1 : 0)} ${units[unit]}`;
+  return `${formatDecimal(value, value < 10 && unit > 0 ? 1 : 0)}\u00a0${units[unit]}`;
 }
 
 /// Deleting a whole stream, with its folder, from the disk.
@@ -184,9 +185,9 @@ export default function DeleteStreamDialog({
                 onClick={() => void runDelete()}
                 disabled={busy || remaining > 0}
               >
-                {remaining > 0
-                  ? `${t("delete.confirm")} (${remaining})`
-                  : t("delete.confirm")}
+                <SteadyLabel widest={`${t("delete.confirm")} (${COUNTDOWN_SECONDS})`}>
+                  {remaining > 0 ? `${t("delete.confirm")} (${remaining})` : t("delete.confirm")}
+                </SteadyLabel>
               </button>
             </div>
           </>

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { invoke } from "../busy";
+import { isConfirmOpen } from "../ConfirmContext";
 import { t } from "../i18n";
+import { useUnsavedWork } from "../UnsavedWork";
 import type { DiaryAttachment, ItemInfo } from "../types";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { readClipboardImage, type ClipboardImage } from "../utils/clipboardImage";
@@ -105,12 +107,14 @@ export default function DiaryDialog({ entry, initialTimestamp, initialImage, ini
     initialImage ? [{ key: crypto.randomUUID(), name: initialImage.name, dataBase64: initialImage.dataBase64, previewUrl: initialImage.previewUrl }] : [],
   );
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const textRef = useRef<HTMLTextAreaElement | null>(null);
 
   const dirty = text !== originalText || dateDraft !== originalDate || removedIds.size > 0 || pending.length > 0;
+  useUnsavedWork(editing && dirty);
 
   // A message from the last "Speichern" refers to what was there then; once
   // the text, date or attachments change it no longer applies (it stayed
@@ -152,7 +156,7 @@ export default function DiaryDialog({ entry, initialTimestamp, initialImage, ini
 
   useEffect(() => {
     function onKey(ev: KeyboardEvent) {
-      if (ev.key === "Escape") {
+      if (ev.key === "Escape" && !isConfirmOpen()) {
         ev.stopPropagation();
         requestClose();
       }
@@ -246,7 +250,8 @@ export default function DiaryDialog({ entry, initialTimestamp, initialImage, ini
   }
 
   async function save() {
-    if (saving) return;
+    // The ref, not `saving`: a second call can come before the next render.
+    if (savingRef.current) return;
     const timestamp = fromDatetimeLocalValue(dateDraft);
     if (!timestamp) {
       setError(t("diary.invalidDate"));
@@ -257,6 +262,7 @@ export default function DiaryDialog({ entry, initialTimestamp, initialImage, ini
       setError(t("diary.emptyError"));
       return;
     }
+    savingRef.current = true;
     setSaving(true);
     setError(null);
     try {
@@ -272,6 +278,7 @@ export default function DiaryDialog({ entry, initialTimestamp, initialImage, ini
       onClose();
     } catch (e) {
       setError(errorText(e));
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -376,12 +383,6 @@ export default function DiaryDialog({ entry, initialTimestamp, initialImage, ini
                   value={link.note}
                   placeholder={t("url.notePlaceholder")}
                   onChange={(ev) => setLink({ ...link, note: ev.target.value })}
-                  onKeyDown={(ev) => {
-                    if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) {
-                      ev.preventDefault();
-                      void save();
-                    }
-                  }}
                 />
                 {quickUrl && <div className="diary-modal__hint">{t("url.quickHint")}</div>}
               </>

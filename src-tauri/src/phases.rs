@@ -170,7 +170,7 @@ fn non_empty(value: &str, what: &str) -> Result<String, String> {
 fn ordered_span(start: &str, end: &str) -> Result<(String, String), String> {
     let (start, end) = (parse_day(start)?, parse_day(end)?);
     if start > end {
-        return Err("Das Enddatum liegt vor dem Startdatum.".to_string());
+        return Err(crate::i18n::tr("Das Enddatum liegt vor dem Startdatum.").to_string());
     }
     Ok((start, end))
 }
@@ -1190,7 +1190,10 @@ fn apply_phase_undo(conn: &Connection, target: &PhaseUndoTarget) -> Result<Appli
         | ActionType::DateChange
         | ActionType::AiDateChange
         | ActionType::SettingChange
-        | ActionType::Replace => Ok(Applied::NoOp),
+        | ActionType::Replace
+        | ActionType::NoteChange
+        | ActionType::Rotate
+        | ActionType::DiaryEdit => Ok(Applied::NoOp),
     }
 }
 

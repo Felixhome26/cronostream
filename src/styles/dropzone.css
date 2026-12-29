@@ -375,6 +375,8 @@
   flex-direction: column;
   width: min(48rem, 100%);
   max-height: min(42rem, 100%);
+  /* In a low window the panel scrolls between its header and its buttons. */
+  overflow-y: auto;
   background-color: var(--cs-surface);
   border: 1px solid var(--cs-border-strong);
   border-radius: var(--cs-radius);
@@ -382,6 +384,10 @@
 }
 .record-modal__header {
   flex: none;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background-color: var(--cs-surface);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -402,8 +408,8 @@
    so the live picture / player takes whatever is left. */
 .record-modal__stage {
   position: relative;
-  flex: 1;
-  min-height: 14rem;
+  flex: 1 0 auto;
+  min-height: min(14rem, 32vh);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -511,6 +517,9 @@
 }
 .record-modal__footer {
   flex: none;
+  position: sticky;
+  bottom: 0;
+  background-color: var(--cs-surface);
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -766,6 +775,15 @@
 .pending-tile--duplicate .pending-tile__note {
   color: var(--cs-text-muted);
   margin-top: 0.35rem;
+}
+
+.pending-tile__keep {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.35rem;
+  font-size: 0.8rem;
+  cursor: pointer;
 }
 
 /* Same treatment in the mini window's compact list. */

@@ -27,10 +27,11 @@ import DiskSearchTab from "./filebrowser/DiskSearchTab";
 import FileTileGrid from "./filebrowser/FileTileGrid";
 import ToggleSwitch from "./filebrowser/ToggleSwitch";
 import { usePickedList } from "../hooks/usePickedList";
-import { useToast } from "../ToastContext";
+import { useToast, useViewToast } from "../ToastContext";
 import { useCollection } from "../hooks/useCollection";
 import CollectionAddButton from "./filebrowser/CollectionAddButton";
 import ArchiveTab from "./filebrowser/ArchiveTab";
+import FoldersTab from "./filebrowser/FoldersTab";
 
 export type BrowserTab =
   | "grid"
@@ -42,6 +43,7 @@ export type BrowserTab =
   | "file_ops"
   | "duplicates"
   | "archive"
+  | "folders"
   | "trash"
   | "backup"
   | "settings";
@@ -73,7 +75,7 @@ const CATEGORY_ORDER: BrowserCategory[] = ["add", "review", "manage", "settings"
 const CATEGORY_TABS: Record<BrowserCategory, BrowserTab[]> = {
   add: ["grid", "single", "search", "manifest"],
   review: ["ai_metadata"],
-  manage: ["file_ops", "protocol", "duplicates", "archive", "trash", "backup"],
+  manage: ["file_ops", "protocol", "duplicates", "folders", "archive", "trash", "backup"],
   settings: ["settings"],
 };
 
@@ -111,6 +113,7 @@ const TAB_LABEL_KEY: Record<BrowserTab, string> = {
   file_ops: "browser.tabs.fileOps",
   duplicates: "browser.tabs.duplicates",
   archive: "browser.tabs.archive",
+  folders: "browser.tabs.folders",
   trash: "browser.tabs.trash",
   backup: "browser.tabs.backup",
   settings: "browser.tabs.settings",
@@ -129,6 +132,7 @@ const TAB_HINT_KEY: Record<BrowserTab, string> = {
   file_ops: "browser.tabs.fileOpsHint",
   duplicates: "browser.tabs.duplicatesHint",
   archive: "browser.tabs.archiveHint",
+  folders: "browser.tabs.foldersHint",
   trash: "browser.tabs.trashHint",
   backup: "browser.tabs.backupHint",
   settings: "browser.tabs.settingsHint",
@@ -234,6 +238,7 @@ export default function FileBrowser({
   const [showSubfolders, setShowSubfolders] = useState(false);
   const [subfolderError, setSubfolderError] = useState<string | null>(null);
   const showToast = useToast();
+  const showHint = useViewToast();
   const contentRef = useRef<HTMLDivElement | null>(null);
 
   // Which image the single-image view is on. A ref, not state, on purpose:
@@ -270,7 +275,7 @@ export default function FileBrowser({
     copyProtectionHintShown.current = true;
     copyProtectionHintShownThisSession = true;
     if (localStorage.getItem(COPY_PROTECTION_HINT_DISMISSED_KEY) === COPY_PROTECTION_HINT_VERSION) return;
-    showToast(t("browser.onboardingCopyProtectionHint"), {
+    showHint(t("browser.onboardingCopyProtectionHint"), {
       durationMs: 8000,
       action: {
         label: t("browser.dontShowAgain"),
@@ -723,6 +728,7 @@ export default function FileBrowser({
               />
             )}
             {activeTab === "duplicates" && <DuplicatesTab onDuplicatesFound={(ids) => handleManualReview(ids, false)} />}
+            {activeTab === "folders" && <FoldersTab onDataChanged={onDataChanged} />}
             {activeTab === "archive" && <ArchiveTab onDataChanged={onDataChanged} />}
             {activeTab === "trash" && <TrashTab onDataChanged={onDataChanged} />}
             {activeTab === "backup" && <BackupTab onBackup={onBackup} backupBusy={backupBusy} />}

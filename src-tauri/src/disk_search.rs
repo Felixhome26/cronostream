@@ -1,8 +1,9 @@
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
@@ -10,13 +11,21 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use walkdir::WalkDir;
 
 use crate::disk_search_index::{self, DiskSearchIndexHandle, IndexedEntry};
-use crate::duplicate_hash::{self, DiskSearchDuplicate};
-use crate::fsbrowse::{self, FileKind, MAX_WALK_ENTRIES as MAX_INDEX_ENTRIES};
+use crate::duplicate_hash::{CopyFinder, FileHashes, StreamMatcher};
+use crate::fsbrowse::{self, FileKind, MAX_WALK_ENTRIES};
 use crate::state::AppStateHandle;
 
 const PROGRESS_EVENT: &str = "disk-search-progress";
+const HITS_EVENT: &str = "disk-search-hits";
 const DONE_EVENT: &str = "disk-search-done";
-const EMIT_INTERVAL_MS: u128 = 150;
+const EMIT_INTERVAL: Duration = Duration::from_millis(200);
+const MAX_HITS_PER_EVENT: usize = 1000;
+/// Nothing larger is opened to see whether it is an e-mail without a proper
+/// extension.
+const MAX_EMAIL_BYTES: u64 = 100 * 1024 * 1024;
+/// Reading a file this large from end to end takes long enough to say which
+/// one it is beforehand.
+const SLOW_TO_READ_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Registry of in-flight disk searches, keyed by task id — same
 /// register/cancel/unregister shape as `copy_task::CopyTasks`, so
@@ -52,66 +61,44 @@ pub enum DateField {
     Modified,
 }
 
-/// The two actions behind the "Index" controls in the search UI. There is
-/// deliberately no third "always walk fresh, never touch the cache" mode —
-/// every search either reads the cached index (building it transparently
-/// the first time, see `get_or_build_index`) or explicitly rebuilds it.
-#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum IndexMode {
-    /// "Neu indizieren" — always walks the disk and overwrites the cached
-    /// index for this root.
-    Reindex,
-    /// "Schnell aus Cache laden" — serves the existing cached index for
-    /// this root without touching the disk at all.
-    UseCache,
-}
-
 #[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct DiskSearchParams {
     pub root_path: String,
+    /// Off = only the files directly in the folder. Those are always read
+    /// fresh, one folder is quick, and never touch the index.
     pub include_subfolders: bool,
     /// Empty/absent = every kind matches.
     #[serde(default)]
     pub kinds: Vec<FileKind>,
     /// Optional filename filter — case-insensitive substring match against
-    /// the file name (not the full path). `None`/empty = every name
-    /// matches, i.e. just "show everything of the selected kinds".
+    /// the file name (not the full path). `None`/empty = every name matches.
     #[serde(default)]
     pub name_contains: Option<String>,
     pub date_field: DateField,
-    /// Inclusive, "YYYY-MM-DD" — compared against the file's UTC calendar
-    /// day (same filesystem timestamps `fsbrowse::list_dir` already reports
-    /// in UTC), not an exact instant.
+    /// Inclusive, "YYYY-MM-DD" — compared against the file's calendar day in
+    /// local time, the day the app shows for it.
     pub date_from: Option<String>,
     pub date_to: Option<String>,
     pub size_min: Option<u64>,
     pub size_max: Option<u64>,
-    /// The "Duplikate ausblenden" toggle: collapses hits that are the same
-    /// *content* found at more than one path within this very search (e.g.
-    /// the same photo sitting in two different subfolders) down to a
-    /// single representative. Has nothing to do with the project — a
-    /// search hit that merely happens to already be in the project is a
-    /// separate concern, see `hide_already_in_project` below. Off = no
-    /// comparison runs at all, every path found is kept and offered.
+    /// "Duplikate ausblenden": of files with the same *content* found at
+    /// more than one path within this very search, only the first is a hit.
+    /// Has nothing to do with the stream.
     #[serde(default)]
     pub dedupe_within_results: bool,
-    /// The "Bereits im Projekt enthaltene Dateien ausblenden" toggle: off
-    /// skips the whole project comparison (no size/hash check against the
-    /// project runs at all, every hit's `duplicate` stays `None`); on runs
-    /// it and hits whose *content* matches something already in the
-    /// project (even under a different path/name) are hidden from the
-    /// results entirely — see `search_disk`.
+    /// "Bereits im Stream enthaltene Dateien ausblenden": files whose
+    /// *content* is already in the open stream (even under another name)
+    /// are no hits.
     #[serde(default)]
     pub hide_already_in_project: bool,
-    /// Shared by both toggles above, only consulted when at least one of
-    /// them is on — the "Inhaltsprüfung" toggle: false = "schnell" (size +
-    /// `quick_hash` only), true = "gründlich" (also confirms with a full
-    /// `blake3` content hash). See `duplicate_hash::find_duplicate`.
+    /// Shared by both toggles above — false = "schnell" (size + `quick_hash`
+    /// only), true = "gründlich" (every byte as well).
     #[serde(default)]
     pub verify_duplicate_content: bool,
-    pub index_mode: IndexMode,
+    /// "Neu einlesen": walk the disk even if the folder is in the index.
+    #[serde(default)]
+    pub reindex: bool,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -122,56 +109,45 @@ pub struct DiskSearchHit {
     pub size: u64,
     pub fs_created_at: Option<String>,
     pub fs_modified_at: Option<String>,
-    /// Filled in after the walk, once there is an open project to compare
-    /// against (see `search_disk`) — `None` during the walk itself, and
-    /// still `None` afterward if nothing in the project matches.
-    #[serde(default)]
-    pub duplicate: Option<DiskSearchDuplicate>,
-}
-
-/// Which step a progress event belongs to — each has its own total/ETA,
-/// since "files matching the filters", "hits to compare against each
-/// other" and "hits to compare against the project" are unrelated counts.
-#[derive(Serialize, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-enum SearchPhase {
-    /// The cheap pre-count (`count_entries`) that `get_or_build_index` runs
-    /// before the real walk, just to know the cap and the real walk's
-    /// `total` — has no `total` of its own (that's exactly what it's
-    /// finding out), so the UI shows a running count instead of a percent.
-    Counting,
-    Scanning,
-    DedupingResults,
-    CheckingAgainstProject,
 }
 
 #[derive(Serialize, Clone)]
 struct DiskSearchProgress {
     task_id: String,
-    phase: SearchPhase,
     done: usize,
+    /// 0 = not known: the folder is being read for the first time.
     total: usize,
-    /// Human-readable description of what's happening right now (the file
-    /// currently being looked at), so the UI can show more than a bare
-    /// percentage while a long search/hash run is in progress.
+    hits: usize,
+    /// The file at hand, with its folder.
     current_action: String,
     estimated_seconds_remaining: Option<f64>,
 }
 
+/// The next hits, in the order found; together with the ones before they are
+/// the result so far.
 #[derive(Serialize, Clone)]
-struct DiskSearchDone {
+struct DiskSearchHits {
     task_id: String,
     hits: Vec<DiskSearchHit>,
+}
+
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+struct DiskSearchDone {
+    task_id: String,
+    hit_count: usize,
     cancelled: bool,
     error: Option<String>,
-    /// How many hits were removed as duplicates of another hit in this
-    /// same search (see `dedupe_within_results`) — they're taken out of
-    /// `hits` entirely, so this is the only way to still say how many.
+    /// How many files were left out as copies of another hit.
     within_results_duplicates_removed: usize,
-    /// How many (already-deduped) hits were removed because their content
-    /// matched something already in the project (see
-    /// `hide_already_in_project`) — same reasoning.
+    /// How many files were left out because the stream already has them.
     already_in_project_hidden: usize,
+    /// Folders that could not be opened, so their files are missing.
+    unreadable_folders: usize,
+    /// Set when the walk stopped at the safety cap: how many files it read.
+    stopped_after: Option<usize>,
+    /// Unix seconds; set when the hits come from the index instead of the
+    /// disk.
+    indexed_at: Option<i64>,
 }
 
 /// Elapsed-time-based ETA: `done`/`elapsed` gives a rate, which projects
@@ -187,343 +163,374 @@ fn estimate_remaining_seconds(started: Instant, done: usize, total: usize) -> Op
     Some(((total - done) as f64 / rate).max(0.0))
 }
 
-fn parse_date_bound(s: &Option<String>) -> Option<NaiveDate> {
-    s.as_deref().and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())
-}
-
 fn system_time_to_epoch_secs(t: std::io::Result<std::time::SystemTime>) -> Option<i64> {
     let t = t.ok()?;
     let duration = t.duration_since(std::time::UNIX_EPOCH).ok()?;
     Some(duration.as_secs() as i64)
 }
 
-fn epoch_to_date(secs: Option<i64>) -> Option<NaiveDate> {
-    secs.and_then(|s| chrono::DateTime::<chrono::Utc>::from_timestamp(s, 0)).map(|dt| dt.date_naive())
+fn epoch_to_local_date(secs: i64) -> Option<NaiveDate> {
+    chrono::DateTime::<chrono::Utc>::from_timestamp(secs, 0).map(|dt| crate::local_time::to_local(&dt).date_naive())
 }
 
 fn epoch_to_rfc3339(secs: Option<i64>) -> Option<String> {
     secs.and_then(|s| chrono::DateTime::<chrono::Utc>::from_timestamp(s, 0)).map(|dt| dt.to_rfc3339())
 }
 
-/// Hard ceiling on how many files a single index build will walk. Not a
-/// tuning knob for performance — a safety backstop: a root picked via the
-/// folder tree can be an entire drive (the tree's "Laufwerke" shortcuts are
-/// real mount points, see `quick_access.rs`), and an unbounded recursive
-/// `WalkDir` plus a per-file `metadata()` call over such a root, on a
-/// large/NTFS-via-FUSE drive in particular, can realistically take the
-/// whole system down under sustained I/O + memory pressure rather than
-/// just "take a while". Refusing past this count is cheap insurance against
-/// exactly that, confirmed the hard way (2026-10-13: a test run froze the
-/// machine and left the NTFS `$MFT`/`$MFTMirr` out of sync after the
-/// forced reset). 200k is generous for a genuine personal photo/video
-/// archive while still refusing an accidental whole-drive scan outright.
-/// Shared with the grid view's own recursive walk (`fsbrowse::list_dir_recursive`)
-/// so both unbounded-walk entry points stay governed by one cap — see the
-/// `MAX_WALK_ENTRIES` import at the top of this file.
-
-/// Cheap pre-count of how many files `build_full_index` would visit, capped
-/// at `MAX_INDEX_ENTRIES + 1` — stops walking the instant the cap is
-/// exceeded rather than finishing an unbounded count first, so a huge root
-/// is rejected quickly instead of after a long, heavy scan. Only looks at
-/// directory-entry types (no per-file stat, classification or filtering)
-/// below the cap, so it stays proportionally cheap to the real walk.
-/// `.same_file_system(true)` additionally stops the walk from ever
-/// wandering into a *different* mounted filesystem than the one `root`
-/// itself is on, in case `root` sits above more than one mount.
-///
-/// `on_progress(found_so_far, current_name)` is throttled the same way as
-/// `build_full_index`'s own callback — this walk has no `total` to report
-/// (finding it out is the point), only a running count, so the UI shows
-/// that instead of a percentage while this runs.
-fn count_entries(root: &Path, on_progress: impl FnMut(usize, &str)) -> usize {
-    count_entries_capped(root, MAX_INDEX_ENTRIES, on_progress)
+/// The search's criteria, parsed once instead of per file. Shared by the walk
+/// and the index, so the two cannot drift apart on what counts as a match.
+struct Filter {
+    kinds: Vec<FileKind>,
+    /// Lowercased, Unicode-aware, so "müller" finds "Müller" — same
+    /// reasoning as the timeline's own `search_items`.
+    needle: Option<String>,
+    date_field: DateField,
+    date_from: Option<NaiveDate>,
+    date_to: Option<NaiveDate>,
+    size_min: u64,
+    size_max: u64,
 }
 
-/// `count_entries`' actual implementation, with the cap as a parameter so
-/// the "stops early once exceeded" behavior is testable without having to
-/// create hundreds of thousands of real files.
-fn count_entries_capped(root: &Path, cap: usize, mut on_progress: impl FnMut(usize, &str)) -> usize {
-    let mut found = 0usize;
-    let mut last_emit = Instant::now();
-    WalkDir::new(root)
-        .min_depth(1)
-        .same_file_system(true)
-        .into_iter()
-        .filter_entry(|e| {
-            !e.file_name()
-                .to_str()
-                .map(|n| n.starts_with('.'))
-                .unwrap_or(false)
-        })
-        .filter_map(|e| e.ok())
-        .filter(|e| !e.file_type().is_dir())
-        .inspect(|e| {
-            found += 1;
-            if last_emit.elapsed().as_millis() >= EMIT_INTERVAL_MS {
-                on_progress(found, &e.file_name().to_string_lossy());
-                last_emit = Instant::now();
-            }
-        })
-        .take(cap + 1)
-        .count()
-}
-
-/// Pure kind/size/date check, shared by every place that decides whether a
-/// file matches the current search — keeps the live walk and the cached-
-/// index path from being able to silently drift apart on what counts as a
-/// match. `include_subfolders` is deliberately not part of this: it's
-/// applied separately in `filter_indexed_entries`, since the cached index
-/// always covers the whole subtree regardless of that setting.
-fn passes_value_filters(
-    params: &DiskSearchParams,
-    name: &str,
-    kind: FileKind,
-    size: u64,
-    created: Option<NaiveDate>,
-    modified: Option<NaiveDate>,
-) -> bool {
-    if !params.kinds.is_empty() && !params.kinds.contains(&kind) {
-        return false;
-    }
-    // Case-insensitive, Unicode-aware (`to_lowercase()`, not an ASCII-only
-    // fold) so e.g. a German "müller" still matches "Müller" — same
-    // reasoning as the timeline's own `search_items`.
-    if let Some(needle) = params.name_contains.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
-        if !name.to_lowercase().contains(&needle.to_lowercase()) {
-            return false;
+impl Filter {
+    fn new(params: &DiskSearchParams) -> Self {
+        let date = |s: &Option<String>| s.as_deref().and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
+        Self {
+            kinds: params.kinds.clone(),
+            needle: params.name_contains.as_deref().map(str::trim).filter(|n| !n.is_empty()).map(crate::search_text::fold),
+            date_field: params.date_field,
+            date_from: date(&params.date_from),
+            date_to: date(&params.date_to),
+            size_min: params.size_min.unwrap_or(0),
+            size_max: params.size_max.unwrap_or(u64::MAX),
         }
     }
-    if params.size_min.is_some_and(|min| size < min) {
-        return false;
-    }
-    if params.size_max.is_some_and(|max| size > max) {
-        return false;
+
+    fn wants(&self, kind: FileKind) -> bool {
+        self.kinds.is_empty() || self.kinds.contains(&kind)
     }
 
-    let date_from = parse_date_bound(&params.date_from);
-    let date_to = parse_date_bound(&params.date_to);
-    if date_from.is_none() && date_to.is_none() {
-        return true;
+    /// Everything that can be decided without opening the file. An unknown
+    /// kind passes if it could still turn out to be a wanted one.
+    fn may_match(&self, e: &IndexedEntry) -> bool {
+        let kind_fits = match e.kind {
+            Some(kind) => self.wants(kind),
+            None => self.wants(FileKind::Email) || self.wants(FileKind::Other),
+        };
+        kind_fits
+            && (self.size_min..=self.size_max).contains(&e.size)
+            && self.needle.as_ref().is_none_or(|n| crate::search_text::fold(&e.name).contains(n))
+            && self.date_fits(e)
     }
-    let relevant = match params.date_field {
-        DateField::Created => created,
-        DateField::Modified => modified,
-    };
-    match relevant {
-        Some(d) => !(date_from.is_some_and(|from| d < from) || date_to.is_some_and(|to| d > to)),
-        // No reliable timestamp to compare — excluded rather than guessed
-        // at, once the user has actually set a date filter.
-        None => false,
+
+    fn date_fits(&self, e: &IndexedEntry) -> bool {
+        if self.date_from.is_none() && self.date_to.is_none() {
+            return true;
+        }
+        let secs = match self.date_field {
+            DateField::Created => e.created_secs,
+            DateField::Modified => e.modified_secs,
+        };
+        // No reliable timestamp to compare — excluded rather than guessed at,
+        // once a date filter is set.
+        secs.and_then(epoch_to_local_date)
+            .is_some_and(|d| self.date_from.is_none_or(|from| d >= from) && self.date_to.is_none_or(|to| d <= to))
     }
 }
 
-/// Full recursive inventory of every non-hidden file under `root` —
-/// deliberately filter-free and always recursive, regardless of
-/// `include_subfolders` (which only matters once *reading* an index, see
-/// `filter_indexed_entries`) — so the cached result stays reusable for any
-/// future filter combination on this root without walking the disk again.
-/// `on_progress(done, total, current_action)` is throttled, not per entry.
-fn build_full_index(
-    root: &Path,
-    cancel: &AtomicBool,
-    total_estimate: usize,
-    mut on_progress: impl FnMut(usize, usize, &str),
-) -> Result<Vec<IndexedEntry>, String> {
-    if !root.is_dir() {
-        return Err(crate::i18n::tr("Dieser Ordner existiert nicht (mehr).").to_string());
+/// What a running search reports, in this order: hits as they are found, and
+/// now and then how far it is.
+enum Update<'a> {
+    Hits(Vec<DiskSearchHit>),
+    Progress { done: usize, total: usize, hits: usize, current: &'a str, eta: Option<f64> },
+}
+
+/// Takes one file after another, from the walk or from the index, and passes
+/// the hits on right away. All reading of file contents happens here, and
+/// only for files that passed every cheaper check.
+struct Search<'a, F: FnMut(Update)> {
+    filter: Filter,
+    verify_content: bool,
+    copies: Option<CopyFinder>,
+    stream: Option<&'a StreamMatcher>,
+    cancel: &'a AtomicBool,
+    report: F,
+    total: usize,
+    done: usize,
+    started: Instant,
+    last_report: Instant,
+    waiting: Vec<DiskSearchHit>,
+    outcome: DiskSearchDone,
+}
+
+impl<'a, F: FnMut(Update)> Search<'a, F> {
+    /// `total` = 0 if it is not known how many files will come.
+    fn new(params: &DiskSearchParams, stream: Option<&'a StreamMatcher>, cancel: &'a AtomicBool, total: usize, report: F) -> Self {
+        Self {
+            filter: Filter::new(params),
+            verify_content: params.verify_duplicate_content,
+            copies: params.dedupe_within_results.then(CopyFinder::default),
+            stream,
+            cancel,
+            report,
+            total,
+            done: 0,
+            started: Instant::now(),
+            last_report: Instant::now(),
+            waiting: Vec::new(),
+            outcome: DiskSearchDone::default(),
+        }
     }
 
-    let mut entries = Vec::new();
-    let mut scanned = 0usize;
-    let mut last_emit = Instant::now();
-    for entry in WalkDir::new(root).min_depth(1).same_file_system(true).into_iter().filter_entry(|e| {
-        !e.file_name()
-            .to_str()
-            .map(|n| n.starts_with('.'))
-            .unwrap_or(false)
-    }) {
-        if cancel.load(Ordering::SeqCst) {
-            break;
-        }
-        let Ok(entry) = entry else { continue };
-        if entry.file_type().is_dir() {
-            continue;
-        }
-        scanned += 1;
-        if last_emit.elapsed().as_millis() >= EMIT_INTERVAL_MS {
-            let current_action = entry.file_name().to_string_lossy().to_string();
-            on_progress(scanned, total_estimate.max(scanned), &current_action);
-            last_emit = Instant::now();
-        }
-        let path = entry.path();
-        let Ok(metadata) = entry.metadata() else { continue };
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
 
-        entries.push(IndexedEntry {
-            path: path.to_string_lossy().to_string(),
-            name: entry.file_name().to_string_lossy().to_string(),
-            kind: fsbrowse::classify(path),
-            size: metadata.len(),
-            created_secs: system_time_to_epoch_secs(metadata.created()),
-            modified_secs: system_time_to_epoch_secs(metadata.modified()),
+    fn send_hits(&mut self) {
+        if !self.waiting.is_empty() {
+            (self.report)(Update::Hits(std::mem::take(&mut self.waiting)));
+        }
+    }
+
+    fn report_progress(&mut self, current: &str) {
+        self.send_hits();
+        // More files than the last time: the total was out of date.
+        let total = if self.total == 0 { 0 } else { self.total.max(self.done) };
+        (self.report)(Update::Progress {
+            done: self.done,
+            total,
+            hits: self.outcome.hit_count,
+            current,
+            eta: estimate_remaining_seconds(self.started, self.done, total),
         });
+        self.last_report = Instant::now();
     }
 
-    Ok(entries)
-}
+    /// `is_there` is asked only for files that match so far. An unknown kind
+    /// that had to be looked up is filled in on `e`.
+    fn take(&mut self, e: &mut IndexedEntry, is_there: impl FnOnce(&Path) -> bool) {
+        self.done += 1;
+        if self.last_report.elapsed() >= EMIT_INTERVAL {
+            self.report_progress(&e.path);
+        }
 
-/// Applies the search's filters (kind/size/date, plus `include_subfolders`
-/// — restricting to `root`'s direct children when it's off) against an
-/// already-built index, turning each surviving `IndexedEntry` into a
-/// `DiskSearchHit`.
-fn filter_indexed_entries(root: &Path, entries: &[IndexedEntry], params: &DiskSearchParams) -> Vec<DiskSearchHit> {
-    entries
-        .iter()
-        .filter(|e| {
-            if !params.include_subfolders && Path::new(&e.path).parent() != Some(root) {
-                return false;
+        let path = Path::new(&e.path);
+        if !self.filter.may_match(e) || !is_there(path) {
+            return;
+        }
+        let kind = *e.kind.get_or_insert_with(|| {
+            if e.size <= MAX_EMAIL_BYTES { fsbrowse::kind_by_content(path) } else { FileKind::Other }
+        });
+        if !self.filter.wants(kind) {
+            return;
+        }
+
+        if self.copies.is_some() || self.stream.is_some() {
+            let hashes = Rc::new(FileHashes::new(path));
+            let (size, verify, cancel) = (e.size, self.verify_content, self.cancel);
+            let must_read = self.copies.as_ref().is_some_and(|c| c.knows_size(size)) || self.stream.is_some_and(|s| s.knows_size(size));
+            if verify && must_read && size >= SLOW_TO_READ_BYTES {
+                self.report_progress(&e.path);
             }
-            passes_value_filters(params, &e.name, e.kind, e.size, epoch_to_date(e.created_secs), epoch_to_date(e.modified_secs))
-        })
-        .map(|e| DiskSearchHit {
+            if self.copies.as_mut().is_some_and(|c| c.is_copy(&hashes, size, verify, cancel)) {
+                self.outcome.within_results_duplicates_removed += 1;
+                return;
+            }
+            if self.stream.is_some_and(|s| s.contains(&hashes, size, verify, cancel)) {
+                self.outcome.already_in_project_hidden += 1;
+                return;
+            }
+            // Cancelled in the middle of comparing: not known to be a hit.
+            if self.cancelled() {
+                return;
+            }
+        }
+
+        self.outcome.hit_count += 1;
+        self.waiting.push(DiskSearchHit {
             path: e.path.clone(),
             name: e.name.clone(),
-            kind: e.kind,
+            kind,
             size: e.size,
             fs_created_at: epoch_to_rfc3339(e.created_secs),
             fs_modified_at: epoch_to_rfc3339(e.modified_secs),
-            duplicate: None,
-        })
-        .collect()
-}
-
-/// Collapses hits that are the same file *content* found at more than one
-/// path within this search's own results (e.g. the same photo sitting in
-/// two different subfolders) down to a single representative — the first
-/// one encountered in `hits`' order, so the kept copy is at least
-/// predictable. Independent of the project entirely: compares hits only
-/// against each other, never touches `items`.
-///
-/// Only ever compares within same-size groups (content-identical files are
-/// always size-identical), with `quick_hash` as the first real comparison
-/// and an optional full `blake3` read behind it for "gründlich" — the same
-/// cheap-to-expensive cascade `duplicate_hash::find_duplicate` uses against
-/// the project, just pointed at the result set instead.
-fn dedupe_within_results(
-    hits: Vec<DiskSearchHit>,
-    verify_content: bool,
-    cancel: &AtomicBool,
-    mut on_progress: impl FnMut(usize, usize, &str),
-) -> Vec<DiskSearchHit> {
-    let total = hits.len();
-    // size -> (quick_hash, index into `kept`) for every representative
-    // already kept under that size.
-    let mut seen_by_size: HashMap<u64, Vec<(u64, usize)>> = HashMap::new();
-    let mut kept: Vec<DiskSearchHit> = Vec::new();
-    let mut last_emit = Instant::now();
-
-    for (i, hit) in hits.into_iter().enumerate() {
-        if cancel.load(Ordering::SeqCst) {
-            break;
-        }
-        let done = i + 1;
-        if last_emit.elapsed().as_millis() >= EMIT_INTERVAL_MS || done == total {
-            on_progress(done, total, &hit.name);
-            last_emit = Instant::now();
-        }
-
-        let quick = duplicate_hash::quick_hash(Path::new(&hit.path)).ok();
-        let same_size = seen_by_size.entry(hit.size).or_default();
-        let is_duplicate = quick.is_some_and(|qh| {
-            same_size.iter().any(|&(existing_qh, idx)| {
-                if existing_qh != qh {
-                    return false;
-                }
-                if !verify_content {
-                    return true;
-                }
-                let a = duplicate_hash::blake3_hash(Path::new(&hit.path)).ok();
-                let b = duplicate_hash::blake3_hash(Path::new(&kept[idx].path)).ok();
-                a.is_some() && a == b
-            })
         });
-
-        if is_duplicate {
-            continue;
+        if self.waiting.len() >= MAX_HITS_PER_EVENT {
+            self.send_hits();
         }
-        if let Some(qh) = quick {
-            same_size.push((qh, kept.len()));
-        }
-        kept.push(hit);
     }
 
-    kept
+    fn finish(mut self) -> DiskSearchDone {
+        self.send_hits();
+        self.outcome.cancelled = self.cancelled();
+        self.outcome
+    }
 }
 
-/// Resolves `params.root_path` to a usable index: serves the cached one
-/// when `index_mode` is `UseCache` and a cache already exists for this
-/// root; otherwise (an explicit `Reindex`, or a first-ever "Schnell aus
-/// Cache laden" with nothing cached yet — handled transparently rather
-/// than coming back empty, per this app's zero-technical-knowledge design
-/// standard) walks the disk and replaces the cached entries for this root.
-/// A cancelled walk still returns its partial results (so the caller can
-/// show them) but is never written to the cache — a half-finished index
-/// must not look like a complete one to a later "schnell aus Cache laden".
-fn get_or_build_index(
-    app: &AppHandle,
+/// Reads the disk below `root` and hands every non-hidden file to `search`.
+/// Returns the complete listing, whatever the filters let through, for the
+/// index — `None` if it is not complete.
+///
+/// `cap` is a safety backstop, not a tuning knob: a root picked via the
+/// folder tree can be an entire drive (the tree's "Laufwerke" shortcuts are
+/// real mount points, see `quick_access.rs`), and an unbounded recursive walk
+/// with a `metadata()` call per file over such a root, on a large
+/// NTFS-via-FUSE drive in particular, can take the whole system down under
+/// sustained I/O + memory pressure. Confirmed the hard way (2026-10-13: a
+/// test run froze the machine and left the NTFS `$MFT`/`$MFTMirr` out of sync
+/// after the forced reset). For the same reason one thread reads one file
+/// after another, and `.same_file_system(true)` keeps the walk from wandering
+/// into another drive.
+///
+/// Sorted by name within each folder, so the same search always brings the
+/// same order, and of several copies always the same one.
+fn walk<F: FnMut(Update)>(root: &Path, recursive: bool, cap: usize, search: &mut Search<F>) -> Option<Vec<IndexedEntry>> {
+    let mut entries = Vec::new();
+    let walker = WalkDir::new(root)
+        .min_depth(1)
+        .max_depth(if recursive { usize::MAX } else { 1 })
+        .same_file_system(true)
+        .sort_by(|a, b| {
+            let key = |e: &walkdir::DirEntry| e.file_name().to_string_lossy().to_lowercase();
+            key(a).cmp(&key(b)).then_with(|| a.file_name().cmp(b.file_name()))
+        })
+        .into_iter()
+        .filter_entry(|e| !crate::system_files::skip_in_walk(e));
+    for entry in walker {
+        if search.cancelled() {
+            return None;
+        }
+        let Ok(entry) = entry else {
+            search.outcome.unreadable_folders += 1;
+            continue;
+        };
+        if entry.file_type().is_dir() {
+            continue;
+        }
+        if entries.len() >= cap {
+            search.outcome.stopped_after = Some(cap);
+            return None;
+        }
+        let Ok(metadata) = entry.metadata() else { continue };
+        let mut e = IndexedEntry {
+            path: entry.path().to_string_lossy().to_string(),
+            name: entry.file_name().to_string_lossy().to_string(),
+            kind: fsbrowse::kind_by_extension(entry.path()),
+            size: metadata.len(),
+            created_secs: system_time_to_epoch_secs(metadata.created()),
+            modified_secs: system_time_to_epoch_secs(metadata.modified()),
+        };
+        search.take(&mut e, |_| true);
+        entries.push(e);
+    }
+    (!search.cancelled()).then_some(entries)
+}
+
+/// Tells whether indexed files still exist by listing each folder once, far
+/// cheaper than asking for every single file.
+#[derive(Default)]
+struct Presence(HashMap<PathBuf, Option<HashSet<String>>>);
+
+impl Presence {
+    fn has(&mut self, path: &Path) -> bool {
+        let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else { return true };
+        if !self.0.contains_key(folder) {
+            let names = match std::fs::read_dir(folder) {
+                Ok(dir) => Some(dir.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(HashSet::new()),
+                // Cannot tell; the file is shown rather than hidden.
+                Err(_) => None,
+            };
+            self.0.insert(folder.to_path_buf(), names);
+        }
+        self.0[folder].as_ref().is_none_or(|names| names.contains(name.to_string_lossy().as_ref()))
+    }
+}
+
+/// The index' counterpart to `walk`. Returns the kinds that had to be looked
+/// up in the files.
+fn search_entries<F: FnMut(Update)>(entries: &mut [IndexedEntry], search: &mut Search<F>) -> Vec<(String, FileKind)> {
+    let mut presence = Presence::default();
+    let mut looked_up = Vec::new();
+    for e in entries {
+        if search.cancelled() {
+            break;
+        }
+        let was_unknown = e.kind.is_none();
+        search.take(e, |path| presence.has(path));
+        if let (true, Some(kind)) = (was_unknown, e.kind) {
+            looked_up.push((e.path.clone(), kind));
+        }
+    }
+    looked_up
+}
+
+/// The folder as the index names it: without a trailing separator.
+fn index_key(root: &Path) -> String {
+    root.components().collect::<PathBuf>().to_string_lossy().to_string()
+}
+
+/// The whole search. The index is only a shortcut: if it cannot be read or
+/// written, the disk is read, and the next search does so again.
+fn run(
+    index: &Mutex<rusqlite::Connection>,
     params: &DiskSearchParams,
+    stream: Option<&StreamMatcher>,
     cancel: &AtomicBool,
-    mut on_scan_progress: impl FnMut(usize, usize, &str),
-) -> Result<Vec<IndexedEntry>, String> {
+    report: impl FnMut(Update),
+) -> Result<DiskSearchDone, String> {
     let root = Path::new(&params.root_path);
     if !root.is_dir() {
         return Err(crate::i18n::tr("Dieser Ordner existiert nicht (mehr).").to_string());
     }
-    let root_key = root.to_string_lossy().to_string();
+    let key = index_key(root);
 
-    if params.index_mode == IndexMode::UseCache {
-        let cached = {
-            let state = app.state::<DiskSearchIndexHandle>();
-            let guard = state.0.lock().map_err(|e| e.to_string())?;
-            if disk_search_index::has_root(&guard, &root_key) {
-                Some(disk_search_index::load_root(&guard, &root_key)?)
-            } else {
-                None
+    if !params.include_subfolders {
+        let mut search = Search::new(params, stream, cancel, 0, report);
+        walk(Path::new(&key), false, MAX_WALK_ENTRIES, &mut search);
+        return Ok(search.finish());
+    }
+
+    let known = index.lock().ok().and_then(|conn| disk_search_index::covering_root(&conn, &key).ok().flatten());
+    if let (false, Some(known)) = (params.reindex, &known) {
+        let entries = index.lock().ok().and_then(|conn| disk_search_index::load(&conn, &known.root_path, &key).ok());
+        if let Some(mut entries) = entries {
+            let mut search = Search::new(params, stream, cancel, entries.len(), report);
+            let looked_up = search_entries(&mut entries, &mut search);
+            if let (false, Ok(mut conn)) = (looked_up.is_empty(), index.lock()) {
+                let _ = disk_search_index::store_kinds(&mut conn, &known.root_path, &looked_up);
             }
-        };
-        if let Some(entries) = cached {
-            return Ok(entries);
+            search.outcome.indexed_at = Some(known.indexed_at);
+            if known.root_path == key {
+                search.outcome.unreadable_folders = known.unreadable_folders;
+            }
+            return Ok(search.finish());
         }
     }
 
-    // `total` is unknown while this runs — that's exactly what it's
-    // finding out — so it's passed through as 0, which the caller (see
-    // `search_disk`) reads as "still counting" rather than "0 of 0 done".
-    let total = count_entries(root, |found, current_name| on_scan_progress(found, 0, current_name));
-    if total > MAX_INDEX_ENTRIES {
-        return Err(crate::trf!(
-            "Dieser Ordner enthält mehr als {MAX_INDEX_ENTRIES} Dateien – zu viele, um ihn auf einmal zu durchsuchen. Bitte einen spezifischeren Unterordner wählen.",
-            MAX_INDEX_ENTRIES = MAX_INDEX_ENTRIES
-        ));
+    // The count of the last time makes for a percentage.
+    let total = known.filter(|k| k.root_path == key).map_or(0, |k| k.file_count);
+    let mut search = Search::new(params, stream, cancel, total, report);
+    let started_at = chrono::Utc::now().timestamp();
+    let entries = walk(Path::new(&key), true, MAX_WALK_ENTRIES, &mut search);
+    if let (Some(entries), Ok(mut conn)) = (entries, index.lock()) {
+        let _ = disk_search_index::replace_root(&mut conn, &key, &entries, started_at, search.outcome.unreadable_folders);
     }
-    let entries = build_full_index(root, cancel, total, &mut on_scan_progress)?;
-
-    if !cancel.load(Ordering::SeqCst) {
-        let state = app.state::<DiskSearchIndexHandle>();
-        let mut guard = state.0.lock().map_err(|e| e.to_string())?;
-        disk_search_index::replace_root(&mut guard, &root_key, &entries)?;
-    }
-
-    Ok(entries)
+    Ok(search.finish())
 }
 
-/// Starts a cancellable disk search on a background thread and returns its
-/// task id immediately — the walk itself (and the duplicate check after it)
-/// can take a while on a large tree, so the frontend tracks
-/// `disk-search-progress`/`disk-search-done` events (filtered by task id)
-/// rather than waiting on this command's return value, same shape as
-/// `copy_task::spawn_copy`. Everything below runs on this background OS
-/// thread, never on the UI/IPC thread — the app stays responsive no matter
-/// how long the search or the duplicate check takes.
+/// The open stream's files to compare against. The lock is held for this one
+/// query, not while files are read.
+fn load_stream_matcher(app: &AppHandle) -> Option<(PathBuf, StreamMatcher)> {
+    let state = app.state::<AppStateHandle>();
+    let guard = state.lock().ok()?;
+    let current = guard.current_project.as_ref()?;
+    Some((current.path.clone(), StreamMatcher::load(&current.conn).ok()?))
+}
+
+/// Starts a cancellable disk search on a background thread and returns
+/// immediately. The frontend follows `disk-search-hits`,
+/// `disk-search-progress` and `disk-search-done` (filtered by task id); all
+/// come from one thread, so in order. Same shape as `copy_task::spawn_copy`.
 ///
 /// `task_id` is supplied by the *caller*, not generated here — the frontend
 /// subscribes to `disk-search-progress`/`disk-search-done` for this exact
@@ -539,148 +546,39 @@ fn get_or_build_index(
 pub fn search_disk(app: AppHandle, tasks: State<DiskSearchTasks>, task_id: String, params: DiskSearchParams) {
     let cancel = tasks.register(task_id.clone());
 
-    let app_for_thread = app.clone();
-    let task_id_for_thread = task_id.clone();
     std::thread::spawn(move || {
-        let root = Path::new(&params.root_path).to_path_buf();
-        let scan_started = Instant::now();
-        let progress_task_id = task_id_for_thread.clone();
-        let index_result = get_or_build_index(&app_for_thread, &params, &cancel, |done, total, current_action| {
-            // `total == 0` is `count_entries`' own signal that it's still
-            // counting (see `get_or_build_index`) — there is no real "0 of
-            // 0 scanned" state once the walk proper starts, since that one
-            // always knows at least `done` as its own total floor.
-            let phase = if total == 0 { SearchPhase::Counting } else { SearchPhase::Scanning };
-            let _ = app_for_thread.emit(
-                PROGRESS_EVENT,
-                DiskSearchProgress {
-                    task_id: progress_task_id.clone(),
-                    phase,
-                    done,
-                    total,
-                    current_action: current_action.to_string(),
-                    estimated_seconds_remaining: estimate_remaining_seconds(scan_started, done, total),
-                },
-            );
-        });
-
-        let mut cancelled = cancel.load(Ordering::SeqCst);
-        let (mut hits, error) = match index_result {
-            Ok(entries) => (filter_indexed_entries(&root, &entries, &params), None),
-            Err(e) => (Vec::new(), Some(e)),
-        };
-
-        // "Duplikate ausblenden" — hits that are the same content found at
-        // more than one path within this search itself, collapsed to one
-        // representative. Runs purely against the result set, no project
-        // involved at all, so it's independent of whether a project is
-        // even open. Skipped entirely on error/cancellation, and when the
-        // toggle is off every path found is kept untouched.
-        let mut within_results_duplicates_removed = 0usize;
-        if params.dedupe_within_results && error.is_none() && !cancelled {
-            let dedupe_started = Instant::now();
-            let before = hits.len();
-            let progress_task_id = task_id_for_thread.clone();
-            hits = dedupe_within_results(hits, params.verify_duplicate_content, &cancel, |done, total, current_action| {
-                let _ = app_for_thread.emit(
+        let stream = if params.hide_already_in_project { load_stream_matcher(&app) } else { None };
+        let index = app.state::<DiskSearchIndexHandle>();
+        let result = run(&index.0, &params, stream.as_ref().map(|(_, matcher)| matcher), &cancel, |update| {
+            let task_id = task_id.clone();
+            let _ = match update {
+                Update::Hits(hits) => app.emit(HITS_EVENT, DiskSearchHits { task_id, hits }),
+                Update::Progress { done, total, hits, current, eta } => app.emit(
                     PROGRESS_EVENT,
                     DiskSearchProgress {
-                        task_id: progress_task_id.clone(),
-                        phase: SearchPhase::DedupingResults,
+                        task_id,
                         done,
                         total,
-                        current_action: current_action.to_string(),
-                        estimated_seconds_remaining: estimate_remaining_seconds(dedupe_started, done, total),
+                        hits,
+                        current_action: current.to_string(),
+                        estimated_seconds_remaining: eta,
                     },
-                );
-            });
-            within_results_duplicates_removed = before - hits.len();
-            if cancel.load(Ordering::SeqCst) {
-                cancelled = true;
-            }
-        }
-
-        // "Bereits im Projekt enthaltene Dateien ausblenden" — compares the
-        // (already deduped) hits against the open project's own files,
-        // runs after filtering/deduping, not per entry during the walk: it
-        // needs the open project's connection, and there is no point
-        // hashing a file an earlier step already discarded. Skipped
-        // entirely on error/cancellation (nothing meaningful to compare
-        // then) and when the toggle is off — that toggle switches the
-        // whole project comparison on and off, not just whether matches
-        // are hidden afterward, so a user who doesn't care never pays for
-        // the size/hash comparisons at all.
-        if params.hide_already_in_project && error.is_none() && !cancelled {
-            let dup_total = hits.len();
-            let dup_started = Instant::now();
-            let mut last_emit = Instant::now();
-            let state = app_for_thread.state::<AppStateHandle>();
-            let project_path = state
-                .lock()
-                .ok()
-                .and_then(|guard| guard.current_project.as_ref().map(|current| current.path.clone()));
-            if let Some(project_path) = project_path {
-                // The lock only for each hit's two short database steps (see
-                // `find_duplicate_with`); the hashing runs unlocked.
-                let with_db = |work: &mut dyn FnMut(&rusqlite::Connection)| {
-                    let guard = crate::state::lock_project(&state, &project_path)?;
-                    let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
-                    work(&current.conn);
-                    Ok(())
-                };
-                for (i, hit) in hits.iter_mut().enumerate() {
-                    if cancel.load(Ordering::SeqCst) {
-                        cancelled = true;
-                        break;
-                    }
-                    hit.duplicate = duplicate_hash::find_duplicate_with(
-                        &with_db,
-                        Path::new(&hit.path),
-                        hit.size,
-                        params.verify_duplicate_content,
-                    );
-
-                    let done = i + 1;
-                    if last_emit.elapsed().as_millis() >= EMIT_INTERVAL_MS || done == dup_total {
-                        let _ = app_for_thread.emit(
-                            PROGRESS_EVENT,
-                            DiskSearchProgress {
-                                task_id: task_id_for_thread.clone(),
-                                phase: SearchPhase::CheckingAgainstProject,
-                                done,
-                                total: dup_total,
-                                current_action: hit.name.clone(),
-                                estimated_seconds_remaining: estimate_remaining_seconds(dup_started, done, dup_total),
-                            },
-                        );
-                        last_emit = Instant::now();
-                    }
+                ),
+            };
+        });
+        // Best effort: a stream closed meanwhile simply doesn't get them.
+        if let Some((project_path, matcher)) = &stream {
+            let state = app.state::<AppStateHandle>();
+            if let Ok(guard) = crate::state::lock_project(&state, project_path) {
+                if let Some(current) = guard.current_project.as_ref() {
+                    let _ = matcher.store_new_hashes(&current.conn);
                 }
-            }
+            };
         }
 
-        // Only applies once the project comparison actually ran; otherwise
-        // every hit's `duplicate` is `None` already and this is a no-op.
-        let already_in_project_hidden = if params.hide_already_in_project {
-            let before = hits.len();
-            hits.retain(|hit| hit.duplicate.is_none());
-            before - hits.len()
-        } else {
-            0
-        };
-
-        let _ = app_for_thread.emit(
-            DONE_EVENT,
-            DiskSearchDone {
-                task_id: task_id_for_thread.clone(),
-                hits,
-                cancelled,
-                error,
-                within_results_duplicates_removed,
-                already_in_project_hidden,
-            },
-        );
-        app_for_thread.state::<DiskSearchTasks>().unregister(&task_id_for_thread);
+        let outcome = result.unwrap_or_else(|error| DiskSearchDone { error: Some(error), ..Default::default() });
+        let _ = app.emit(DONE_EVENT, DiskSearchDone { task_id: task_id.clone(), ..outcome });
+        app.state::<DiskSearchTasks>().unregister(&task_id);
     });
 }
 
@@ -696,249 +594,222 @@ pub fn cancel_disk_search(tasks: State<DiskSearchTasks>, task_id: String) -> Res
     }
 }
 
-/// Whether `root_path` already has a cached index — drives the "Aus dem
-/// Index laden" toggle's enabled state in the UI: it can only be switched
-/// on once this folder has actually been indexed before. The index itself
-/// is filter-independent (see `get_or_build_index`'s doc comment), so this
-/// deliberately does not care what filters were used last time.
+/// When the listing was read that a search in `root_path` would be answered
+/// from (Unix seconds) — `None` if the disk would be read.
 #[tauri::command(async)]
-pub fn has_disk_search_index(app: AppHandle, root_path: String) -> bool {
-    let state = app.state::<DiskSearchIndexHandle>();
-    let Ok(guard) = state.0.lock() else { return false };
-    disk_search_index::has_root(&guard, &root_path)
+pub fn disk_search_indexed_at(app: AppHandle, root_path: String) -> Option<i64> {
+    let index = app.state::<DiskSearchIndexHandle>();
+    let conn = index.0.lock().ok()?;
+    let key = index_key(Path::new(&root_path));
+    disk_search_index::covering_root(&conn, &key).ok().flatten().map(|root| root.indexed_at)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
-    use std::sync::atomic::AtomicBool;
 
-    fn scratch() -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("cronostream-disksearch-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    /// A folder with files (`/` in a name makes subfolders) and an index of
+    /// its own; removed at the end.
+    struct Folder {
+        root: PathBuf,
+        config: PathBuf,
+        index: Mutex<rusqlite::Connection>,
     }
 
-    fn base_params(root: &Path) -> DiskSearchParams {
-        DiskSearchParams {
-            root_path: root.to_string_lossy().to_string(),
-            include_subfolders: true,
-            kinds: Vec::new(),
-            name_contains: None,
-            date_field: DateField::Modified,
-            date_from: None,
-            date_to: None,
-            size_min: None,
-            size_max: None,
-            dedupe_within_results: false,
-            hide_already_in_project: false,
-            verify_duplicate_content: false,
-            index_mode: IndexMode::Reindex,
+    impl Folder {
+        fn with(files: &[(&str, &[u8])]) -> Self {
+            let base = std::env::temp_dir().join(format!("cronostream-disksearch-{}", uuid::Uuid::new_v4()));
+            let (root, config) = (base.join("files"), base.join("config"));
+            fs::create_dir_all(&root).unwrap();
+            let index = Mutex::new(disk_search_index::open(&config).unwrap());
+            let folder = Self { root, config, index };
+            files.iter().for_each(|(name, content)| folder.write(name, content));
+            folder
+        }
+
+        fn write(&self, name: &str, content: &[u8]) {
+            let path = self.root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, content).unwrap();
+        }
+
+        fn params(&self) -> DiskSearchParams {
+            DiskSearchParams {
+                root_path: self.root.to_string_lossy().to_string(),
+                include_subfolders: true,
+                kinds: Vec::new(),
+                name_contains: None,
+                date_field: DateField::Modified,
+                date_from: None,
+                date_to: None,
+                size_min: None,
+                size_max: None,
+                dedupe_within_results: false,
+                hide_already_in_project: false,
+                verify_duplicate_content: false,
+                reindex: false,
+            }
+        }
+
+        fn search(&self, params: &DiskSearchParams) -> (Vec<String>, DiskSearchDone) {
+            let mut names = Vec::new();
+            let done = run(&self.index, params, None, &AtomicBool::new(false), |update| {
+                if let Update::Hits(hits) = update {
+                    names.extend(hits.into_iter().map(|h| h.name));
+                }
+            })
+            .unwrap();
+            assert_eq!(names.len(), done.hit_count);
+            (names, done)
         }
     }
 
-    fn hit_at(path: &Path, size: u64) -> DiskSearchHit {
-        DiskSearchHit {
-            path: path.to_string_lossy().to_string(),
-            name: path.file_name().unwrap().to_string_lossy().to_string(),
-            kind: FileKind::Image,
-            size,
-            fs_created_at: None,
-            fs_modified_at: None,
-            duplicate: None,
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            fs::remove_dir_all(self.config.parent().unwrap()).ok();
         }
     }
 
-    #[test]
-    fn dedupe_within_results_keeps_only_the_first_copy_of_identical_content() {
-        let root = scratch();
-        fs::create_dir_all(root.join("sub1")).unwrap();
-        fs::create_dir_all(root.join("sub2")).unwrap();
-        fs::write(root.join("sub1").join("a.jpg"), b"same content").unwrap();
-        fs::write(root.join("sub2").join("a.jpg"), b"same content").unwrap();
+    fn entry(name: &str, modified_secs: Option<i64>) -> IndexedEntry {
+        IndexedEntry { path: format!("/x/{name}"), name: name.into(), kind: Some(FileKind::Image), size: 10, created_secs: None, modified_secs }
+    }
 
-        let hits = vec![
-            hit_at(&root.join("sub1").join("a.jpg"), 12),
-            hit_at(&root.join("sub2").join("a.jpg"), 12),
-        ];
+    #[test]
+    fn finds_everything_below_in_a_fixed_order_and_skips_hidden_files() {
+        let f = Folder::with(&[("B.jpg", b"1"), ("a/z.jpg", b"2"), (".secret.jpg", b"3"), (".cache/x.jpg", b"4"), ("c.mp3", b"5")]);
+        assert_eq!(f.search(&f.params()).0, ["z.jpg", "B.jpg", "c.mp3"]);
+    }
+
+    #[test]
+    fn the_second_search_comes_from_the_index_until_read_again() {
+        let f = Folder::with(&[("a.jpg", b"1"), ("sub/b.jpg", b"2")]);
+        let mut params = f.params();
+        assert_eq!(f.search(&params).1.indexed_at, None);
+
+        f.write("sub/new.jpg", b"3");
+        fs::remove_file(f.root.join("a.jpg")).unwrap();
+        let (names, done) = f.search(&params);
+        assert!(done.indexed_at.is_some());
+        assert_eq!(names, ["b.jpg"], "a deleted file is not offered, a new one not known yet");
+
+        // A folder below is answered by the same listing.
+        params.root_path = f.root.join("sub").to_string_lossy().to_string();
+        assert_eq!(f.search(&params), (vec!["b.jpg".to_string()], done));
+
+        params = f.params();
+        params.reindex = true;
+        let (names, done) = f.search(&params);
+        assert_eq!(names, ["b.jpg", "new.jpg"]);
+        assert_eq!(done.indexed_at, None);
+    }
+
+    #[test]
+    fn without_subfolders_only_the_folder_itself_is_read_and_always_fresh() {
+        let f = Folder::with(&[("a.jpg", b"1"), ("sub/b.jpg", b"2")]);
+        let params = DiskSearchParams { include_subfolders: false, ..f.params() };
+        assert_eq!(f.search(&params).0, ["a.jpg"]);
+        f.write("c.jpg", b"3");
+        assert_eq!(f.search(&params).0, ["a.jpg", "c.jpg"]);
+        assert_eq!(f.search(&f.params()).1.indexed_at, None, "nothing half was kept as an index");
+    }
+
+    #[test]
+    fn size_and_kind_and_name_restrict_the_hits() {
+        let f = Folder::with(&[("small.jpg", &[0; 10]), ("big.jpg", &[0; 1000]), ("b.mp3", &[0; 1000])]);
+        let sized = DiskSearchParams { size_min: Some(500), ..f.params() };
+        assert_eq!(f.search(&sized).0, ["b.mp3", "big.jpg"]);
+        assert_eq!(f.search(&DiskSearchParams { kinds: vec![FileKind::Image], ..sized.clone() }).0, ["big.jpg"]);
+        assert_eq!(f.search(&DiskSearchParams { name_contains: Some(" SMALL ".into()), ..f.params() }).0, ["small.jpg"]);
+    }
+
+    #[test]
+    fn copies_are_left_out_and_counted() {
+        let f = Folder::with(&[("sub1/a.jpg", b"same content"), ("sub2/b.jpg", b"same content"), ("sub3/c.jpg", b"else content")]);
+        let params = DiskSearchParams { dedupe_within_results: true, ..f.params() };
+        let (names, done) = f.search(&params);
+        assert_eq!(names, ["a.jpg", "c.jpg"]);
+        assert_eq!(done.within_results_duplicates_removed, 1);
+    }
+
+    #[test]
+    fn files_of_the_stream_are_left_out_and_counted() {
+        let f = Folder::with(&[("a.jpg", b"in the stream"), ("b.jpg", b"something new")]);
+        let stored = f.config.join("stored.jpg");
+        fs::write(&stored, b"in the stream").unwrap();
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(crate::schema::SCHEMA).unwrap();
+        conn.execute(
+            "INSERT INTO items (id, original_filename, stored_path, file_type, resolved_timestamp, timestamp_source, added_at, file_size_bytes)
+             VALUES ('i', 'x.jpg', ?1, 'image', '2024-01-01T00:00:00+00:00', 'exif', '2024-01-01T00:00:00+00:00', 13)",
+            [stored.to_string_lossy()],
+        )
+        .unwrap();
+        let matcher = StreamMatcher::load(&conn).unwrap();
+        let done = run(&f.index, &f.params(), Some(&matcher), &AtomicBool::new(false), |_| {}).unwrap();
+        assert_eq!((done.hit_count, done.already_in_project_hidden), (1, 1));
+    }
+
+    #[test]
+    fn a_mail_without_extension_is_recognised_only_when_asked_for_and_then_remembered() {
+        let f = Folder::with(&[("mail", b"From: a@b.c\r\nSubject: Hi\r\n\r\nText"), ("notes.xyz", b"nothing"), ("a.jpg", b"1")]);
+        let kind_of = |name: &str| {
+            let key = index_key(&f.root);
+            let entries = disk_search_index::load(&f.index.lock().unwrap(), &key, &key).unwrap();
+            entries.into_iter().find(|e| e.name == name).unwrap().kind
+        };
+        let images = DiskSearchParams { kinds: vec![FileKind::Image], ..f.params() };
+        assert_eq!(f.search(&images).0, ["a.jpg"]);
+        assert_eq!(kind_of("mail"), None, "not opened for a search that cannot want it");
+
+        let mails = DiskSearchParams { kinds: vec![FileKind::Email], ..f.params() };
+        assert_eq!(f.search(&mails).0, ["mail"]);
+        assert_eq!(kind_of("mail"), Some(FileKind::Email));
+        assert_eq!(kind_of("notes.xyz"), Some(FileKind::Other));
+    }
+
+    #[test]
+    fn a_cancelled_search_leaves_no_index_behind() {
+        let f = Folder::with(&[("a.jpg", b"1")]);
+        let done = run(&f.index, &f.params(), None, &AtomicBool::new(true), |_| {}).unwrap();
+        assert!(done.cancelled);
+        assert_eq!(done.hit_count, 0);
+        assert_eq!(f.search(&f.params()).1.indexed_at, None);
+    }
+
+    #[test]
+    fn the_cap_ends_the_walk_and_keeps_the_hits_so_far() {
+        let f = Folder::with(&[("a.jpg", b"1"), ("b.jpg", b"2"), ("c.jpg", b"3")]);
         let cancel = AtomicBool::new(false);
-        let kept = dedupe_within_results(hits, false, &cancel, |_, _, _| {});
-        assert_eq!(kept.len(), 1);
-        assert!(kept[0].path.ends_with("sub1/a.jpg"));
-        fs::remove_dir_all(&root).ok();
+        let walked = |cap| {
+            let mut search = Search::new(&f.params(), None, &cancel, 0, |_| {});
+            let complete = walk(&f.root, true, cap, &mut search).is_some();
+            let done = search.finish();
+            (complete, done.hit_count, done.stopped_after)
+        };
+        assert_eq!(walked(2), (false, 2, Some(2)));
+        assert_eq!(walked(3), (true, 3, None));
     }
 
+    #[cfg(unix)]
     #[test]
-    fn dedupe_within_results_keeps_files_with_different_content() {
-        let root = scratch();
-        fs::write(root.join("a.jpg"), b"content a").unwrap();
-        fs::write(root.join("b.jpg"), b"content b!").unwrap();
-
-        let hits = vec![hit_at(&root.join("a.jpg"), 9), hit_at(&root.join("b.jpg"), 10)];
-        let cancel = AtomicBool::new(false);
-        let kept = dedupe_within_results(hits, false, &cancel, |_, _, _| {});
-        assert_eq!(kept.len(), 2);
-        fs::remove_dir_all(&root).ok();
-    }
-
-    #[test]
-    fn dedupe_within_results_thorough_mode_catches_a_quick_hash_collision() {
-        let root = scratch();
-        let sample = 64 * 1024;
-        let mut a = vec![0xAAu8; sample];
-        a.extend(vec![1u8; 1024]);
-        a.extend(vec![0xBBu8; sample]);
-        let mut b = vec![0xAAu8; sample];
-        b.extend(vec![2u8; 1024]);
-        b.extend(vec![0xBBu8; sample]);
-        assert_eq!(a.len(), b.len());
-        fs::write(root.join("a.bin"), &a).unwrap();
-        fs::write(root.join("b.bin"), &b).unwrap();
-
-        let hits = vec![hit_at(&root.join("a.bin"), a.len() as u64), hit_at(&root.join("b.bin"), b.len() as u64)];
-        let cancel = AtomicBool::new(false);
-
-        let fast = dedupe_within_results(hits.clone(), false, &cancel, |_, _, _| {});
-        assert_eq!(fast.len(), 1, "quick_hash alone collides on these two files");
-
-        let thorough = dedupe_within_results(hits, true, &cancel, |_, _, _| {});
-        assert_eq!(thorough.len(), 2, "full content hash must tell them apart");
-        fs::remove_dir_all(&root).ok();
-    }
-
-    #[test]
-    fn count_entries_capped_stops_walking_once_the_cap_is_exceeded() {
-        let root = scratch();
-        for i in 0..10 {
-            fs::write(root.join(format!("f{i}.jpg")), b"x").unwrap();
-        }
-
-        // Cap of 5: 10 real files exist, but the walk must never need to
-        // see more than 6 of them to know the cap is blown.
-        assert_eq!(count_entries_capped(&root, 5, |_, _| {}), 6);
-        fs::remove_dir_all(&root).ok();
-    }
-
-    #[test]
-    fn count_entries_capped_returns_the_real_count_when_under_the_cap() {
-        let root = scratch();
-        for i in 0..3 {
-            fs::write(root.join(format!("f{i}.jpg")), b"x").unwrap();
-        }
-
-        assert_eq!(count_entries_capped(&root, 100, |_, _| {}), 3);
-        fs::remove_dir_all(&root).ok();
-    }
-
-    #[test]
-    fn build_full_index_is_always_recursive_regardless_of_include_subfolders() {
-        let root = scratch();
-        fs::write(root.join("a.jpg"), b"hello").unwrap();
-        fs::create_dir_all(root.join("sub")).unwrap();
-        fs::write(root.join("sub").join("b.jpg"), b"world").unwrap();
-
-        let cancel = AtomicBool::new(false);
-        let entries = build_full_index(&root, &cancel, 0, |_, _, _| {}).unwrap();
-        assert_eq!(entries.len(), 2);
-        fs::remove_dir_all(&root).ok();
-    }
-
-    #[test]
-    fn filtering_without_subfolders_keeps_only_direct_children() {
-        let root = scratch();
-        fs::write(root.join("a.jpg"), b"hello").unwrap();
-        fs::create_dir_all(root.join("sub")).unwrap();
-        fs::write(root.join("sub").join("b.jpg"), b"world").unwrap();
-
-        let cancel = AtomicBool::new(false);
-        let entries = build_full_index(&root, &cancel, 0, |_, _, _| {}).unwrap();
-
-        let mut params = base_params(&root);
-        params.include_subfolders = false;
-        let hits = filter_indexed_entries(&root, &entries, &params);
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].name, "a.jpg");
-        fs::remove_dir_all(&root).ok();
-    }
-
-    #[test]
-    fn hidden_files_are_skipped_while_indexing() {
-        let root = scratch();
-        fs::write(root.join(".secret.jpg"), b"hello").unwrap();
-        fs::write(root.join("visible.jpg"), b"world").unwrap();
-
-        let cancel = AtomicBool::new(false);
-        let entries = build_full_index(&root, &cancel, 0, |_, _, _| {}).unwrap();
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].name, "visible.jpg");
-        fs::remove_dir_all(&root).ok();
-    }
-
-    #[test]
-    fn size_bounds_filter_out_mismatched_files() {
-        let root = scratch();
-        fs::write(root.join("small.jpg"), vec![0u8; 10]).unwrap();
-        fs::write(root.join("big.jpg"), vec![0u8; 1000]).unwrap();
-
-        let cancel = AtomicBool::new(false);
-        let entries = build_full_index(&root, &cancel, 0, |_, _, _| {}).unwrap();
-
-        let mut params = base_params(&root);
-        params.size_min = Some(500);
-        let hits = filter_indexed_entries(&root, &entries, &params);
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].name, "big.jpg");
-        fs::remove_dir_all(&root).ok();
-    }
-
-    #[test]
-    fn kind_filter_restricts_to_requested_kinds() {
-        let root = scratch();
-        fs::write(root.join("a.jpg"), b"hello").unwrap();
-        fs::write(root.join("b.mp3"), b"world").unwrap();
-
-        let cancel = AtomicBool::new(false);
-        let entries = build_full_index(&root, &cancel, 0, |_, _, _| {}).unwrap();
-
-        let mut params = base_params(&root);
-        params.kinds = vec![FileKind::Image];
-        let hits = filter_indexed_entries(&root, &entries, &params);
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].name, "a.jpg");
-        fs::remove_dir_all(&root).ok();
-    }
-
-    #[test]
-    fn cancelling_stops_the_walk_early() {
-        let root = scratch();
-        for i in 0..50 {
-            fs::write(root.join(format!("f{i}.jpg")), b"x").unwrap();
-        }
-
-        let cancel = AtomicBool::new(true);
-        let entries = build_full_index(&root, &cancel, 0, |_, _, _| {}).unwrap();
-        assert!(entries.len() < 50);
-        fs::remove_dir_all(&root).ok();
+    fn unreadable_folders_are_counted_also_when_the_index_answers() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = Folder::with(&[("a.jpg", b"1"), ("locked/b.jpg", b"2")]);
+        let lock = |mode| fs::set_permissions(f.root.join("locked"), fs::Permissions::from_mode(mode)).unwrap();
+        lock(0o000);
+        let readable_anyway = fs::read_dir(f.root.join("locked")).is_ok(); // root
+        let counts = [f.search(&f.params()).1.unreadable_folders, f.search(&f.params()).1.unreadable_folders];
+        lock(0o755);
+        assert!(readable_anyway || counts == [1, 1], "{counts:?}");
     }
 
     #[test]
     fn missing_root_path_is_a_friendly_error() {
-        let cancel = AtomicBool::new(false);
-        let err = build_full_index(Path::new("/this/does/not/exist"), &cancel, 0, |_, _, _| {}).unwrap_err();
+        let f = Folder::with(&[]);
+        let params = DiskSearchParams { root_path: "/this/does/not/exist".into(), ..f.params() };
+        let err = run(&f.index, &params, None, &AtomicBool::new(false), |_| {}).unwrap_err();
         assert!(err.contains("existiert nicht"), "{err}");
-    }
-
-    #[test]
-    fn count_entries_matches_what_build_full_index_actually_visits() {
-        let root = scratch();
-        fs::write(root.join("a.jpg"), b"hello").unwrap();
-        fs::write(root.join(".hidden"), b"skip").unwrap();
-        fs::create_dir_all(root.join("sub")).unwrap();
-        fs::write(root.join("sub").join("b.jpg"), b"world").unwrap();
-
-        assert_eq!(count_entries(&root, |_, _| {}), 2);
-        fs::remove_dir_all(&root).ok();
     }
 
     #[test]
@@ -960,36 +831,27 @@ mod tests {
     }
 
     #[test]
-    fn name_contains_matches_case_and_unicode_insensitively() {
-        let mut params = base_params(Path::new("/x"));
-        params.name_contains = Some("MÜLLER".to_string());
-        assert!(passes_value_filters(&params, "urlaub_müller_2013.jpg", FileKind::Image, 10, None, None));
-        assert!(!passes_value_filters(&params, "urlaub_schmidt_2013.jpg", FileKind::Image, 10, None, None));
+    fn name_filter_ignores_case_in_any_alphabet_and_blank_matches_everything() {
+        let f = Folder::with(&[]);
+        let matches = |term: &str, name: &str| {
+            let params = DiskSearchParams { name_contains: Some(term.into()), ..f.params() };
+            Filter::new(&params).may_match(&entry(name, None))
+        };
+        assert!(matches("MÜLLER", "urlaub_müller_2013.jpg"));
+        assert!(!matches("MÜLLER", "urlaub_schmidt_2013.jpg"));
+        assert!(matches("   ", "anything.jpg"));
     }
 
     #[test]
-    fn blank_name_contains_matches_everything() {
-        let mut params = base_params(Path::new("/x"));
-        params.name_contains = Some("   ".to_string());
-        assert!(passes_value_filters(&params, "anything.jpg", FileKind::Image, 10, None, None));
-    }
-
-    #[test]
-    fn date_filter_excludes_files_without_a_reliable_timestamp_once_set() {
-        let mut params = base_params(Path::new("/x"));
-        params.date_from = Some("2024-01-01".to_string());
-        assert!(!passes_value_filters(&params, "a.jpg", FileKind::Image, 10, None, None));
-    }
-
-    #[test]
-    fn date_filter_keeps_files_within_the_inclusive_range() {
-        let mut params = base_params(Path::new("/x"));
-        params.date_from = Some("2024-01-01".to_string());
-        params.date_to = Some("2024-01-31".to_string());
-        let mid = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
-        assert!(passes_value_filters(&params, "a.jpg", FileKind::Image, 10, None, Some(mid)));
-
-        let too_late = NaiveDate::from_ymd_opt(2024, 2, 1).unwrap();
-        assert!(!passes_value_filters(&params, "a.jpg", FileKind::Image, 10, None, Some(too_late)));
+    fn dates_are_inclusive_local_days_and_need_a_timestamp() {
+        use chrono::{Local, TimeZone};
+        let f = Folder::with(&[]);
+        let day = |s: &str| Some(s.to_string());
+        let filter = Filter::new(&DiskSearchParams { date_from: day("2024-01-01"), date_to: day("2024-01-31"), ..f.params() });
+        let at = |y, m, d, h, min| Some(Local.with_ymd_and_hms(y, m, d, h, min, 0).unwrap().timestamp());
+        assert!(filter.may_match(&entry("a.jpg", at(2024, 1, 1, 0, 5))), "just after local midnight");
+        assert!(filter.may_match(&entry("a.jpg", at(2024, 1, 31, 23, 55))));
+        assert!(!filter.may_match(&entry("a.jpg", at(2024, 2, 1, 0, 5))));
+        assert!(!filter.may_match(&entry("a.jpg", None)));
     }
 }

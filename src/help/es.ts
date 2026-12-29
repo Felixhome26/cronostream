@@ -86,7 +86,7 @@ export const HELP_ES: HelpTexts = {
           steps: [
             "Hacer clic en **Crear un stream**.",
             "Escribir un nombre, por ejemplo «Mi vida».",
-            "Pulsar **Elegir ubicación** y seleccionar una carpeta. CronoStream crea dentro una subcarpeta con ese nombre, que contiene la base de datos, las miniaturas y las copias de todos los archivos.",
+            "Pulsar **Elegir ubicación** y seleccionar una carpeta. CronoStream crea dentro una subcarpeta con ese nombre, que contiene la base de datos, las miniaturas y las copias de todos los archivos. De fábrica estas copias se ordenan por tipo de archivo, año y mes y llevan la fecha delante del nombre; se puede cambiar en 🛠 **Gestionar** › **Ordenar carpetas**.",
           ],
         },
         { p: "El nuevo stream se abre enseguida y al principio está vacío." },
@@ -194,7 +194,7 @@ export const HELP_ES: HelpTexts = {
             ["+", "Añadir archivos: abre el explorador en **Añadir** (igual que el botón dorado grande abajo a la derecha)"],
             ["📥", "Abre la pequeña ventana **Bandeja** para reunir archivos"],
             ["✨", "**Revisar**: datación con IA"],
-            ["🛠", "**Gestionar**: operaciones con archivos, historial, duplicados, papelera, copia de seguridad"],
+            ["🛠", "**Gestionar**: operaciones con archivos, historial, duplicados, ordenar carpetas, comprobar integridad, papelera, copia de seguridad"],
             ["🔍", "Mostrar u ocultar la búsqueda (Ctrl+F)"],
             ["🎬 / 🎙️", "Grabar vídeo o audio"],
             ["Diario", "Nueva entrada de diario con la hora actual"],
@@ -230,7 +230,7 @@ export const HELP_ES: HelpTexts = {
           list: [
             "**Añadir:** Vista general, Imagen individual, Buscar en el disco, Importar lista",
             "**Revisar:** Corregir fecha con IA",
-            "**Gestionar:** Operaciones con archivos, Historial, Duplicados, Papelera, Copia de seguridad",
+            "**Gestionar:** Operaciones con archivos, Historial, Duplicados, Ordenar carpetas, Comprobar integridad, Papelera, Copia de seguridad",
             "**Ajustes:** todos los ajustes y «Acerca de CronoStream»",
           ],
         },
@@ -283,6 +283,7 @@ export const HELP_ES: HelpTexts = {
             "**Audio:** imagen de audio con el nombre del archivo.",
             "**Correos:** símbolo de sobre con remitente y fecha; al pasar el ratón, remitente y destinatario.",
             "**Entradas de diario:** imagen de diario con la primera línea del texto, la fecha y, si las hay, un clip con el número de adjuntos. El lápiz de la ficha abre la entrada directamente para editarla.",
+            "**Vídeos sin imagen legible** (dañados, o HEVC en Windows sin las extensiones de vídeo HEVC) se añaden con un marcador. Al reproducirlos, la app indica las extensiones.",
           ],
         },
         { p: "Las fichas son más grandes en el centro de la ventana y se reducen hacia los bordes (efecto lupa). La ficha bajo el puntero se amplía. Un clic abre la vista de detalle; para una pila, ver «Pilas»." },
@@ -437,13 +438,14 @@ export const HELP_ES: HelpTexts = {
       blocks: [
         {
           list: [
-            "**PDF:** se muestran directamente en la vista de detalle, todas las páginas una debajo de otra para desplazarse. Un doble clic en una página la lleva a pantalla completa como una imagen: la rueda o +/− amplían, arrastrar mueve, y ←/→, la barra espaciadora, Re Pág/Av Pág y los botones ‹ › pasan las páginas. **Abrir en la app predeterminada** solo aparece si el PDF no se puede leer (dañado o con contraseña).",
+            "**PDF:** se muestran directamente en la vista de detalle, todas las páginas una debajo de otra para desplazarse. Un doble clic en una página la lleva a pantalla completa como una imagen: la rueda o +/− amplían, arrastrar mueve, y ←/→, la barra espaciadora, Re Pág/Av Pág y los botones ‹ › pasan las páginas. **Abrir en la app predeterminada** solo aparece si el PDF no se puede leer (dañado o con contraseña). Esos PDF se añaden igualmente y muestran un símbolo en lugar de la vista previa.",
             "**Otros documentos:** el texto extraído, además de **Abrir en la app predeterminada**. Si no se pudo leer texto, se indica.",
             "**Correos (.eml, .msg de Outlook):** cabecera con asunto, de, para, cc y fecha, y debajo el texto. A la derecha, **Adjuntos** enumera todos los adjuntos con su tamaño; un clic abre uno en su programa predeterminado. Las imágenes incrustadas en el correo (en el HTML o como adjunto al que remite el texto) se muestran, con un máximo de 25 MB por correo. Las imágenes de internet siguen bloqueadas. Los enlaces del texto (direcciones web, direcciones de correo, números de teléfono) se abren con un clic en el programa predeterminado; las páginas web, en el navegador.",
-            "**Otros archivos:** nombre y **Abrir en la app predeterminada**. Si el archivo es un programa o script (.exe, .bat, .sh, .desktop, .lnk …), antes un diálogo pregunta si de verdad debe abrirse. Esto vale en todos los lugares donde se abren archivos externamente (línea de tiempo, adjuntos de correo y de diario, explorador de archivos).",
+            "**Otros archivos:** nombre y **Abrir en la app predeterminada**. Si el archivo es un programa o script (.exe, .bat, .sh, .desktop, .lnk …), antes un diálogo pregunta si de verdad debe abrirse. La misma pregunta aparece con archivos de Office que pueden contener macros (.docm, .xlsm …) y con imágenes de disco y paquetes de instalación (.iso, .deb …). Esto vale en todos los lugares donde se abren archivos externamente (línea de tiempo, adjuntos de correo y de diario, explorador de archivos).",
             "**Las entradas de diario** abren su propio diálogo.",
           ],
         },
+        { p: "Para abrirlos, CronoStream guarda los adjuntos de correo en su propia caché y los borra al salir. Si se modifica un adjunto abierto así, conviene guardarlo antes en otro lugar. En Windows, los adjuntos cuentan como archivos de internet: Office los abre primero en la Vista protegida y, con los programas, Windows puede mostrar una advertencia adicional." },
       ],
     },
     "detail-zeitstempel": {
@@ -499,7 +501,7 @@ export const HELP_ES: HelpTexts = {
           list: [
             "**Intro / Mayús+Intro** o los botones de flecha saltan al resultado siguiente o anterior. La línea de tiempo se desplaza hasta él y acerca lo suficiente para que no quede oculto en una pila.",
             "**Lista de resultados** bajo la barra: un clic muestra el resultado en la línea de tiempo, un doble clic lo abre. Con un clúster abierto, la lista se oculta.",
-            "**Ver resultados** abre todos los resultados como clúster. Si cambia la búsqueda, el clúster la sigue; en la vista de detalle las flechas se quedan entonces en los resultados.",
+            "**Ver resultados** abre todos los resultados como clúster. Si cambia la búsqueda, el clúster la sigue; en la vista de detalle las flechas se quedan entonces en los resultados. Sin resultados, el botón aparece atenuado.",
           ],
         },
       ],
@@ -544,6 +546,7 @@ export const HELP_ES: HelpTexts = {
           ],
         },
         { p: "Abajo se pueden marcar **Revisar / corregir fechas a mano** y/o **Revisar fechas con IA después de importar**; **Añadir (N)** incorpora los archivos. Al cerrar, CronoStream indica cuántos archivos se han añadido." },
+        { p: "**Añadir** solo incorpora lo que cuenta el botón; un posible duplicado se añade uno a uno con **Añadir de todos modos**." },
       ],
     },
     "add-ablage": {
@@ -616,10 +619,10 @@ export const HELP_ES: HelpTexts = {
             "**Ocultar archivos que ya están en el stream:** reconoce también copias renombradas.",
             "**Comprobación de contenido:** «Rápida» compara el tamaño y un fragmento corto, «Exhaustiva» el archivo completo byte a byte (más segura, pero más lenta).",
             "**Búsquedas recientes:** el campo de búsqueda recuerda las últimas 50 búsquedas en el disco con sus filtros, comunes a todos los streams. Al elegir una, cambia a esa carpeta y busca al instante.",
-            "**Cargar desde el índice:** usa la última búsqueda de esta carpeta sin volver a leer el disco. Periodo, tipo y tamaño se pueden cambiar libremente.",
+            "**Índice:** la primera vez se lee la carpeta con sus subcarpetas. Las búsquedas posteriores en ella muestran los resultados al instante, también con otras opciones de búsqueda. **Última lectura: …** y **Volver a leer** están junto a **Buscar** y en los resultados. Los archivos borrados entretanto no aparecen; los nuevos solo tras **Volver a leer**. Sin **Incluir subcarpetas** se lee solo esa carpeta, siempre de nuevo.",
           ],
         },
-        { p: "Una banda de progreso muestra la fase y el tiempo restante; **Cancelar** detiene la búsqueda. Los resultados aparecen en la misma cuadrícula que en la vista general y, al marcarlos, pasan a la colección. Las carpetas con más de unos 200.000 archivos se rechazan; en ese caso, elegir una carpeta más concreta." },
+        { p: "Los resultados aparecen mientras la búsqueda sigue en marcha, en la misma cuadrícula que en la vista general, ordenados por carpeta y nombre, y al marcarlos pasan a la colección. Se muestran los archivos leídos, el número de resultados y la carpeta actual; el porcentaje y el tiempo restante solo si se conoce el total. **Cancelar** actúa al instante y los resultados encontrados se conservan; salir de la pestaña también termina la búsqueda. Las carpetas no legibles se indican junto al resultado; los archivos y carpetas ocultos se omiten. Tras más de 200.000 archivos la búsqueda se detiene y conserva los resultados; el resto se puede buscar por subcarpetas." },
       ],
     },
     "add-liste": {
@@ -680,7 +683,7 @@ export const HELP_ES: HelpTexts = {
             ["Esc", "cancelar (en la vista de detalle)"],
           ],
         },
-        { p: "El día se limita a los días válidos del mes. Se rechazan las fechas futuras y las anteriores al **Año más antiguo para fechas** (un ajuste, 1900 por defecto)." },
+        { p: "Si una fecha no existe (por ejemplo, el 31 de febrero), el campo se pone rojo con un aviso y no se guarda nada; **Guardar** y **Añadir** quedan desactivados mientras tanto. Se rechazan las fechas futuras y las anteriores al **Año más antiguo para fechas** (un ajuste, 1900 por defecto)." },
       ],
     },
     "datum-batch": {
@@ -800,9 +803,10 @@ export const HELP_ES: HelpTexts = {
             "Las fotos giradas en CronoStream se guardan ya giradas.",
             "Las fotos HEIC/HEIF se copian sin cambios y sin girar.",
             "Los vídeos y documentos se omiten; se indica antes.",
-            "Exportar de nuevo a la misma carpeta reemplaza los archivos en lugar de duplicarlos.",
+            "Exportar de nuevo a la misma carpeta reemplaza las exportaciones propias sin cambios en lugar de duplicarlas. Otros archivos con el mismo nombre se conservan; el nuevo recibe un número.",
           ],
         },
+        { p: "Una ventana de progreso muestra el avance, igual que al copiar o mover a otro stream." },
       ],
     },
     "verw-pfadliste": {
@@ -839,6 +843,7 @@ export const HELP_ES: HelpTexts = {
           ],
         },
         { p: "Los dos niveles de eliminación piden confirmación." },
+        { p: "Un archivo que no se puede eliminar porque está abierto en otro programa o protegido contra escritura se queda en la papelera y se indica." },
       ],
     },
     "verw-duplikate": {
@@ -849,13 +854,35 @@ export const HELP_ES: HelpTexts = {
         { p: "**Buscar imágenes parecidas** encuentra además fotos que se ven iguales sin ser el mismo archivo: copias reducidas, recomprimidas por WhatsApp o guardadas de nuevo. Para ello cada foto recibe una huella de imagen a partir de su miniatura. Las imágenes casi de un solo color, como cielos, paredes o tomas oscuras, quedan fuera, igual que las imágenes con muy poca estructura. Un grupo reúne las imágenes que se parecen a su primera imagen; por eso una serie larga de tomas parecidas da varios grupos pequeños. La primera búsqueda tarda más, porque cada foto recibe entonces su huella. También aquí el resultado llega como mensaje con **Enviar a Operaciones con archivos**, y sigue siendo una sugerencia." },
       ],
     },
+    "verw-ordner": {
+      title: "Ordenar carpetas: cómo se guardan y se llaman los archivos",
+      blocks: [
+        { p: "🛠 **Gestionar** › **Ordenar carpetas** fija cómo se ordenan y se llaman las copias de la carpeta del stream (subcarpeta «originals») y ajusta a ello los archivos ya existentes. Cuenta la fecha de la línea de tiempo. La línea de tiempo, las notas y los archivos originales no cambian." },
+        {
+          list: [
+            "**Tipo de archivo / año / mes:** para streams grandes y variados; fotos, vídeos, documentos y correos por separado.",
+            "**Tipo de archivo / año:** para streams pequeños con pocos archivos al año.",
+            "**Año / mes:** solo por fecha, con todos los tipos de archivo juntos.",
+            "**Año / mes / día:** para muchísimos archivos al día.",
+            "**Poner la fecha delante del nombre del archivo:** por ejemplo «2024-06-12_IMG_0815.jpg». Si después dos archivos de la misma carpeta se llaman igual, el segundo recibe « - 2».",
+          ],
+        },
+        { p: "Antes de empezar, la pestaña muestra un ejemplo del stream y el número de archivos afectados y de carpetas. No cambia nada hasta pulsar **Ordenar carpetas**. La elección vale para cada stream y, a partir de entonces, también para los archivos que se añadan. Los streams nuevos empiezan con Tipo de archivo / año / mes y la fecha en el nombre; los creados antes conservan su disposición hasta que se ordenan por primera vez. Se puede elegir otro esquema en cualquier momento." },
+        { p: "Mientras se ordena, la pestaña muestra porcentaje, archivo actual, tiempo restante y un registro de los últimos 200 cambios de nombre. **Cancelar** detiene: lo ya movido se queda así y al ordenar de nuevo se completa el resto. Al final un informe dice qué se ha movido y qué se ha quedado donde estaba, normalmente porque un archivo está abierto en otro programa." },
+        { p: "El proceso se detiene solo si la unidad informa de un error, si fallan 10 archivos seguidos o si 50 archivos tardan más de 30 segundos. El mensaje indica el motivo; conviene revisar la unidad antes de volver a intentarlo, y al ordenar de nuevo se completa el resto. Entre tandas la aplicación hace pausas breves." },
+        { note: "El registro completo está en la carpeta del stream, en «cronostream-folders-log.txt» (ruta antigua y nueva, motivos de los fallos; cada ejecución se añade al final), y se abre con **Abrir registro**. El archivo nombra también los archivos privados; la vista en la aplicación no." },
+        { p: "Ordenar y eliminar un stream no se ejecutan a la vez que importar, transferir, exportar para impresión, hacer copias de seguridad, duplicar, comprobar la integridad o regenerar miniaturas. La app lo indica entonces." },
+      ],
+    },
     "verw-sicherung": {
       title: "Crear una copia de seguridad",
       blocks: [
         { p: "🛠 **Gestionar** › **Copia de seguridad** › **Crear copia de seguridad** y luego una carpeta de destino. Una ventana de progreso muestra «n de m archivos copiados»; **Cancelar** limpia lo que quedó a medias." },
         { p: "El resultado es una carpeta con el nombre del stream y una marca de tiempo: archivos, miniaturas, base de datos e historial. La copia es en sí misma un stream completo. Para volver a ella se usa **Restaurar y papelera…** › **Restaurar desde copia de seguridad** en la pantalla de inicio: crea una copia nueva y la abre (también se puede abrir directamente con **Abrir carpeta de stream**)." },
         { p: "El destino no puede estar dentro de la propia carpeta del stream." },
-        { p: "**Actualizar una copia de seguridad existente…** pone al día una copia anterior en lugar de copiarlo todo de nuevo: se elige la carpeta de la copia; solo se copian los archivos nuevos y cambiados, junto con el estado actual de la base de datos. Los archivos que ya no existen en el stream se conservan en la copia, así que una foto borrada por error sigue allí. Una carpeta que no es una copia de este stream se rechaza. Si la carpeta contiene cambios que este stream no tiene (por ejemplo un duplicado que se ha continuado por separado) o pertenece a un stream con otro nombre, la aplicación pregunta antes. La base de datos anterior de la carpeta se conserva en ella como «cronostream.db.vor-aktualisierung»." },
+        { p: "**Actualizar una copia de seguridad existente…** pone al día una copia anterior en lugar de copiarlo todo de nuevo: se elige la carpeta de la copia; solo se copian los archivos nuevos y cambiados, junto con el estado actual de la base de datos. Los archivos que ya no existen en el stream se conservan en la copia, así que una foto borrada por error sigue allí. Una carpeta que no es una copia de este stream se rechaza. Si la carpeta contiene cambios que este stream no tiene (por ejemplo un duplicado que se ha continuado por separado) o pertenece a un stream con otro nombre, la aplicación pregunta antes. La base de datos anterior de la carpeta se conserva en ella como «cronostream.db.vor-aktualisierung». Los archivos que **Ordenar carpetas** haya movido o cambiado de nombre desde la última copia se renombran también en la copia en lugar de copiarse dos veces." },
+        { p: "Mientras se ejecuta **Ordenar carpetas** no se puede crear ni actualizar una copia de seguridad, y viceversa." },
+        { p: "Las copias conservan la fecha de modificación de los archivos, también al restaurar. Los archivos enlazados se copian como archivos reales; la app avisa de los enlaces omitidos." },
       ],
     },
     "verw-archiv": {
@@ -878,7 +905,7 @@ export const HELP_ES: HelpTexts = {
     "log-ueberblick": {
       title: "Qué registra el historial",
       blocks: [
-        { p: "🛠 **Gestionar** › **Historial** enumera cada acción, la más reciente primero: añadir, quitar, eliminar definitivamente, cambiar nombre, cambios de fecha (a mano y por IA), reemplazar, cambios de ajustes de este stream y todos los cambios en áreas temáticas y fases." },
+        { p: "🛠 **Gestionar** › **Historial** enumera cada acción, la más reciente primero: añadir, quitar, eliminar definitivamente, cambiar nombre, cambios de fecha (a mano y por IA), reemplazar, notas, giros, textos de diario editados, cambios de ajustes de este stream y todos los cambios en áreas temáticas y fases." },
         {
           list: [
             "**Buscar en el historial:** encuentra entradas por el nombre del archivo en el momento de la acción.",
@@ -887,6 +914,7 @@ export const HELP_ES: HelpTexts = {
             "**Cargar más entradas** al final trae las más antiguas.",
           ],
         },
+        { p: "Las notas, los giros y los textos de diario editados se pueden deshacer como todo lo demás. Se exceptúan los archivos eliminados definitivamente y los adjuntos de las entradas de diario." },
       ],
     },
     "log-rueckgaengig": {
@@ -923,6 +951,7 @@ export const HELP_ES: HelpTexts = {
             "Con cambios sin guardar, Esc o cerrar pregunta antes (**Seguir editando** / **Descartar**).",
           ],
         },
+        { p: "Si se cierra la ventana o se sale desde la bandeja del sistema con texto de diario sin guardar, CronoStream pregunta antes." },
       ],
     },
     "tb-lesen": {
@@ -931,6 +960,7 @@ export const HELP_ES: HelpTexts = {
         { p: "Las entradas aparecen en la pista de documentos con su primera línea, la fecha y el número de adjuntos. Un clic abre la entrada para leerla; **Editar** (o el lápiz de la ficha), para cambiarla. Un clic en un adjunto lo abre en su programa predeterminado." },
         { p: "Si una entrada tiene varios adjuntos visibles, **Mostrar archivos** los muestra como clúster, y después se vuelve a abrir la entrada. Una entrada nueva queda en el historial como una importación y se puede deshacer. La búsqueda encuentra también el texto de las entradas de diario." },
         { p: "Las **entradas de enlace** surgen al arrastrar una dirección web a la ventana o a la bandeja: entradas de diario con título, dirección y una nota opcional. Tienen su propia imagen de ficha, y el botón **Abrir la página en el navegador** abre la dirección en el navegador predeterminado. En el diálogo de edición, título, dirección y nota son campos separados; la búsqueda encuentra también la nota. Si se arrastra una dirección a un diálogo de diario abierto, sustituye la dirección del enlace; si no, va al texto." },
+        { p: "Al restaurar (papelera, historial o un stream eliminado), el texto de una entrada se vuelve a escribir desde la base de datos. Los adjuntos añadidos a partir de esta versión se pueden recuperar de su archivo de origen mientras este exista. Las imágenes pegadas desde el portapapeles no tienen archivo de origen." },
       ],
     },
     "aufn-aufnehmen": {
@@ -945,6 +975,7 @@ export const HELP_ES: HelpTexts = {
           ],
         },
         { p: "La grabación aparece en la línea de tiempo con el momento actual; su origen de fecha es «Grabado»." },
+        { p: "Si una grabación no se puede terminar, por ejemplo porque el disco está lleno, lo grabado se conserva: basta con liberar espacio e intentarlo de nuevo. Antes de descartar una grabación terminada y aún no añadida, la app pregunta, y también al cerrar la ventana o al salir desde la bandeja del sistema. Lo mismo vale para el texto de diario sin guardar." },
       ],
     },
     "aufn-ffmpeg": {
@@ -1080,7 +1111,7 @@ export const HELP_ES: HelpTexts = {
             "**Freno de zoom al mantener el ratón:** solo actúa con hover + acercar. **Paso a paso** se detiene tras cada paso hasta que se mueve el ratón. **Continuo** sigue acercando mientras el puntero esté quieto. **Solo mediante clic** (por defecto) despliega al detenerse y solo acerca con un clic. Si el freno no actúa en ese momento, aparece atenuado con una nota y se puede configurar igualmente por adelantado.",
             "**El puntero sigue la pila desplegada** (interruptor, desactivado por defecto): al desplegar una pila, el puntero salta a la ficha central, cuyo archivo se muestra grande arriba. Ayuda con las pilas del borde. Solo actúa cuando una pila se despliega (con «Acercar en la línea de tiempo» solo si el zoom ya no basta para deshacerla) y solo donde el sistema de ventanas lo permite: X11, Windows y macOS, no en una sesión Wayland pura.",
             "**Niveles de zoom:** los interruptores **Mostrar cuadrícula de semanas** y **Mostrar cuadrícula de horas** (ambos activados por defecto) determinan qué niveles de cuadrícula muestra la línea de tiempo. Sin la cuadrícula de semanas, la de días empieza en cuanto un mes llena la ventana; sin la de horas, se queda en la de días por mucho que se amplíe.",
-            "**La rueda del ratón abre y cierra la vista de detalle** (interruptor, activado por defecto): un paso de la rueda hacia delante sobre la vista previa grande de una pila desplegada abre el archivo, como un clic. En la vista de detalle hacen falta unos tres pasos hacia atrás seguidos para cerrarla; una pausa de más de 0,6 segundos o un paso hacia delante reinicia la cuenta. Cuando una imagen ampliada vuelve al marco al alejar, el mismo movimiento no cierra además la vista de detalle; los pasos hacia atrás solo cuentan de nuevo tras 0,7 segundos de pausa. Con la imagen ampliada y sobre contenidos que se desplazan solos (documentos, textos), el desplazamiento no cuenta. Después la rueda no actúa un momento sobre la línea de tiempo ni el zoom de imagen.",
+            "**La rueda del ratón abre y cierra la vista de detalle** (interruptor, activado por defecto): un paso de la rueda hacia delante sobre la vista previa grande de una pila desplegada abre el archivo, como un clic. En la vista de detalle hacen falta unos tres pasos hacia atrás seguidos para cerrarla; una pausa de más de 0,6 segundos o un paso hacia delante reinicia la cuenta. Cuando una imagen ampliada vuelve al marco al alejar, el mismo movimiento no cierra además la vista de detalle; los pasos hacia atrás solo cuentan de nuevo tras 0,7 segundos de pausa. La rueda nunca cierra correos, documentos ni entradas de diario; ahí solo desplaza el contenido. Con la imagen ampliada, el desplazamiento tampoco cuenta. Después la rueda no actúa un momento sobre la línea de tiempo ni el zoom de imagen.",
           ],
         },
       ],
@@ -1127,7 +1158,7 @@ export const HELP_ES: HelpTexts = {
             "**Windows:** a continuación se inicia el desinstalador de Windows sin más preguntas y quita el propio programa.",
           ],
         },
-        { p: "En Windows, CronoStream también se puede desinstalar como de costumbre desde la configuración de Windows (Aplicaciones). El desinstalador quita entonces el programa, la carpeta del menú de inicio, el acceso directo del escritorio y el inicio automático; con la opción de borrar los datos de la aplicación, también los ajustes y las memorias caché. Los streams se conservan siempre." },
+        { p: "En Windows, CronoStream también se puede desinstalar como de costumbre desde la configuración de Windows (Aplicaciones). El desinstalador quita entonces el programa, la carpeta del menú de inicio, el acceso directo del escritorio, el inicio automático y siempre las memorias caché (miniaturas, vídeos convertidos); con la opción de borrar los datos de la aplicación, también los ajustes. Los streams se conservan siempre." },
         { note: "Los datos de la aplicación también contienen los historiales guardados de los streams eliminados. Después de quitar CronoStream, esos streams ya no se pueden restaurar." },
       ],
     },
@@ -1182,7 +1213,7 @@ export const HELP_ES: HelpTexts = {
       blocks: [
         { p: "Al final de los ajustes aparecen la versión, los derechos de autor y el aviso de que CronoStream es software libre bajo la licencia EUPL-1.2 (gratuito y sin garantía, con enlace al código fuente). **Ver licencias de código abierto** abre bajo «Licencias» una lista con búsqueda que empieza por CronoStream mismo y abarca todos los componentes usados; un clic muestra el texto completo de la licencia." },
         { p: "La **taza de café** (descripción «Invítame a un café») en la cabecera, entre ? y pantalla completa, y arriba a la derecha en la pantalla de inicio, abre la página de donaciones en el navegador." },
-        { p: "**Actualizaciones:** de fábrica, CronoStream consulta como mucho una vez al día en cronostream.app si existe una versión más nueva (un archivo pequeño por HTTPS; solo se transmite la dirección IP, nada sobre el equipo, los archivos o los streams). Si de allí no llega una respuesta utilizable, se consulta como alternativa la dirección anterior felixheck.de, con el mismo archivo. Si hay una versión más nueva, aparece una vez por versión un aviso con **Novedades** y **Descargar**; no se instala nada por sí solo. Ambos botones están también en ⚙ › **Acerca de CronoStream**, en Actualizaciones, y abren páginas de cronostream.app en el navegador, siempre en el idioma de la interfaz. Sin conexión, la comprobación se queda en silencio. El interruptor **Buscar actualizaciones automáticamente** la desactiva (por equipo), **Buscar ahora** consulta al instante y avisa también si no hay conexión; puede tardar hasta 16 segundos." },
+        { p: "**Actualizaciones:** de fábrica, CronoStream consulta como mucho una vez al día en cronostream.app si existe una versión más nueva (un archivo pequeño por HTTPS; solo se transmite la dirección IP, nada sobre el equipo, los archivos o los streams). Si hay una versión más nueva, aparece una vez por versión un aviso con **Novedades** y **Descargar**; no se instala nada por sí solo. Ambos botones están también en ⚙ › **Acerca de CronoStream**, en Actualizaciones, y abren páginas de cronostream.app en el navegador, siempre en el idioma de la interfaz. Sin conexión, la comprobación se queda en silencio. El interruptor **Buscar actualizaciones automáticamente** la desactiva (por equipo), **Buscar ahora** consulta al instante y avisa también si no hay conexión; puede tardar hasta 8 segundos." },
       ],
     },
 

@@ -49,7 +49,7 @@ Decades of memories are scattered across old drives, USB sticks, phone backups a
 |---|---|---|
 | **Linux** (64-bit) | [AppImage](https://github.com/Felixhome26/cronostream/releases/latest) | No installation: make it executable and run it. Ubuntu 24.04 / Linux Mint 22 or newer. |
 | **Windows** (64-bit) | [Installer](https://github.com/Felixhome26/cronostream/releases/latest) | Not code-signed yet. If SmartScreen warns you, click *More info → Run anyway*. |
-| macOS | – | Not available yet. |
+| macOS | – | Not available. |
 
 Checksums are in `SHA256SUMS.txt` next to each release. The same files are on the [website](https://cronostream.app/en/#download).
 

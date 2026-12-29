@@ -375,7 +375,7 @@ unsafe fn write_hglobal(medium: &windows::Win32::System::Com::STGMEDIUM, size: O
         if let Some(size) = size {
             len = len.min(size as usize);
         }
-        let result = fs::write(file, std::slice::from_raw_parts(ptr, len)).map_err(|e| e.to_string());
+        let result = fs::write(file, std::slice::from_raw_parts(ptr, len)).map_err(crate::os_error::message);
         let _ = GlobalUnlock(hglobal);
         result
     }
@@ -387,7 +387,7 @@ unsafe fn write_stream(stream: &IStream, file: &Path) -> Result<(), String> {
     unsafe {
         // Some senders hand over a stream that was already read from.
         let _ = stream.Seek(0, STREAM_SEEK_SET, None);
-        let mut out = fs::File::create(file).map_err(|e| e.to_string())?;
+        let mut out = fs::File::create(file).map_err(crate::os_error::message)?;
         let mut buf = vec![0u8; 1 << 20];
         loop {
             let mut read = 0u32;

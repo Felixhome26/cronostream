@@ -86,7 +86,7 @@ export const HELP_EN: HelpTexts = {
           steps: [
             "Click **Create a stream**.",
             "Enter a name, for example “My life”.",
-            "**Choose location** and select a folder. CronoStream creates a new subfolder with this name in it, holding the database, the thumbnails and the copies of all files.",
+            "**Choose location** and select a folder. CronoStream creates a new subfolder with this name in it, holding the database, the thumbnails and the copies of all files. By default these copies are sorted by file type, year and month and carry the date in front of the name; this can be changed under 🛠 **Manage** › **Tidy folders**.",
           ],
         },
         { p: "The new stream opens right away and is empty at first." },
@@ -194,7 +194,7 @@ export const HELP_EN: HelpTexts = {
             ["+", "Add files: opens the file browser in **Add** (same as the large golden button at the bottom right)"],
             ["📥", "Opens the small **Drop box** window for collecting files"],
             ["✨", "**Review**: AI dating"],
-            ["🛠", "**Manage**: file operations, history, duplicates, trash, backup"],
+            ["🛠", "**Manage**: file operations, history, duplicates, tidy folders, check archive, trash, backup"],
             ["🔍", "Show or hide search (Ctrl+F)"],
             ["🎬 / 🎙️", "Record video or audio"],
             ["Diary", "New diary entry with the current time"],
@@ -230,7 +230,7 @@ export const HELP_EN: HelpTexts = {
           list: [
             "**Add:** Overview, Single image, Search disk, Import list",
             "**Review:** Fix date with AI",
-            "**Manage:** File operations, History, Duplicates, Trash, Backup",
+            "**Manage:** File operations, History, Duplicates, Tidy folders, Check archive, Trash, Backup",
             "**Settings:** all settings and “About CronoStream”",
           ],
         },
@@ -283,6 +283,7 @@ export const HELP_EN: HelpTexts = {
             "**Audio:** audio image with the file name.",
             "**Emails:** envelope icon with sender and date, sender and recipient on hover.",
             "**Diary entries:** diary image with the first line of text, the date and, if any, a paper clip with the number of attachments. The pencil on the tile opens the entry straight for editing.",
+            "**Videos without a readable picture** (damaged, or HEVC on Windows without the HEVC Video Extensions) are added with a placeholder. When playing them, the app points to the extensions.",
           ],
         },
         { p: "Tiles are largest in the middle of the window and get smaller towards the edges (magnifier effect). The tile under the pointer is enlarged. A click opens the detail view; for a stack see “Stacks”." },
@@ -437,13 +438,14 @@ export const HELP_EN: HelpTexts = {
       blocks: [
         {
           list: [
-            "**PDFs:** shown right in the detail view, all pages one below the other for scrolling. Double-clicking a page brings it to fullscreen like an image: mouse wheel or +/− zoom, dragging pans, ←/→, Space, Page Up/Down and the ‹ › buttons step through the pages. **Open in default app** only appears if the PDF can't be read (damaged or password-protected).",
+            "**PDFs:** shown right in the detail view, all pages one below the other for scrolling. Double-clicking a page brings it to fullscreen like an image: mouse wheel or +/− zoom, dragging pans, ←/→, Space, Page Up/Down and the ‹ › buttons step through the pages. **Open in default app** only appears if the PDF can't be read (damaged or password-protected). Such PDFs are added all the same and show a symbol instead of a preview.",
             "**Other documents:** the extracted text, plus **Open in default app**. If no text could be read, it says so.",
             "**Emails (.eml, Outlook .msg):** header with subject, from, to, cc and date, then the text. On the right, **Attachments** lists all attachments with their size; a click opens one in its default program. Images embedded in the mail (in the HTML or as an attachment the text refers to) are shown, 25 MB per mail at most. Images from the internet stay blocked. Links in the text (web addresses, email addresses, phone numbers) open in the default program on click, web pages in the browser.",
-            "**Other files:** name and **Open in default app**. If the file is a program or script (.exe, .bat, .sh, .desktop, .lnk …), a dialog first asks whether it should really be opened. This applies everywhere files are opened externally (timeline, email and diary attachments, file browser).",
+            "**Other files:** name and **Open in default app**. If the file is a program or script (.exe, .bat, .sh, .desktop, .lnk …), a dialog first asks whether it should really be opened. The same question appears for Office files that can contain macros (.docm, .xlsm …) and for disk images and installation packages (.iso, .deb …). This applies everywhere files are opened externally (timeline, email and diary attachments, file browser).",
             "**Diary entries** open their own dialog.",
           ],
         },
+        { p: "To open them, CronoStream puts email attachments into its own cache and deletes them on quitting. If an attachment opened this way is changed, save it somewhere else first. On Windows, attachments count as files from the internet: Office first opens them in Protected View, and for programs Windows may show an additional warning." },
       ],
     },
     "detail-zeitstempel": {
@@ -499,7 +501,7 @@ export const HELP_EN: HelpTexts = {
           list: [
             "**Enter / Shift+Enter** or the arrow buttons jump to the next or previous hit. The timeline moves there and zooms in far enough that the hit isn't hidden in a stack.",
             "**Hit list** below the bar: a click shows the hit on the timeline, a double click opens it. While a cluster is open, the list is hidden.",
-            "**View results** opens all hits as a cluster. If the search changes, the cluster follows; in the detail view the arrow keys then stay within the search results.",
+            "**View results** opens all hits as a cluster. If the search changes, the cluster follows; in the detail view the arrow keys then stay within the search results. Without hits the button is greyed out.",
           ],
         },
       ],
@@ -544,6 +546,7 @@ export const HELP_EN: HelpTexts = {
           ],
         },
         { p: "At the bottom, **Review / correct dates by hand** and/or **Review dates with AI after import** can be checked; **Add (N)** brings the files in. On closing, CronoStream reports how many files were added." },
+        { p: "**Add** only takes what the button counts; a possible duplicate is added one by one with **Add anyway**." },
       ],
     },
     "add-ablage": {
@@ -616,10 +619,10 @@ export const HELP_EN: HelpTexts = {
             "**Hide files already in the stream:** also recognizes renamed copies.",
             "**Content check:** “Fast” compares size and a short excerpt, “Thorough” the whole file byte by byte (safer, but slower).",
             "**Recent searches:** the search field remembers the last 50 disk searches including their filters, shared by all streams. Picking one switches to that folder and searches at once.",
-            "**Load from index:** uses the last search of this folder without reading the disk again. Date range, type and size can still be changed freely.",
+            "**Index:** the first time, the folder and its subfolders are read. Later searches in it show the hits right away, even with other search options. **Last read: …** and **Read again** are next to **Search** and with the results. Files deleted in the meantime are left out; newly added ones only appear after **Read again**. Without **Include subfolders**, only that one folder is read, always fresh.",
           ],
         },
-        { p: "A progress band shows the phase and time left, **Cancel** stops the search. Hits appear in the same grid as in the overview and go into the collection when marked. Folders with more than about 200,000 files are refused – a narrower folder works then." },
+        { p: "Hits appear while the search is still running, in the same grid as in the overview, ordered by folder and name, and go into the collection when marked. Shown are the files read, the number of hits and the current folder; percentage and time left only when the total is known. **Cancel** takes effect at once and the hits found so far stay; leaving the tab ends the search too. Folders that cannot be read are named with the result; hidden files and folders are skipped. After more than 200,000 files the search stops and keeps the hits; search the rest one subfolder at a time." },
       ],
     },
     "add-liste": {
@@ -680,7 +683,7 @@ export const HELP_EN: HelpTexts = {
             ["Esc", "cancel (in the detail view)"],
           ],
         },
-        { p: "The day is limited to valid days of the month. Dates in the future and before the **Earliest year for dates** (a setting, 1900 by default) are rejected." },
+        { p: "If a date does not exist (31 February, say), the field turns red with a note and nothing is saved; **Save** and **Add** stay disabled meanwhile. Dates in the future and before the **Earliest year for dates** (a setting, 1900 by default) are rejected." },
       ],
     },
     "datum-batch": {
@@ -800,9 +803,10 @@ export const HELP_EN: HelpTexts = {
             "Photos rotated in CronoStream are saved rotated.",
             "HEIC/HEIF photos are copied unchanged and unrotated.",
             "Videos and documents are skipped; this is shown beforehand.",
-            "Exporting again into the same folder replaces the files instead of duplicating them.",
+            "Exporting again into the same folder replaces its own unchanged exports instead of duplicating them. Other files with the same name are kept; the new one gets a number.",
           ],
         },
+        { p: "A progress window shows how far it is, as do copying and moving into another stream." },
       ],
     },
     "verw-pfadliste": {
@@ -839,6 +843,7 @@ export const HELP_EN: HelpTexts = {
           ],
         },
         { p: "Both deleting levels ask for confirmation first." },
+        { p: "A file that cannot be deleted because it is open in another program or write-protected stays in the trash and is named." },
       ],
     },
     "verw-duplikate": {
@@ -849,13 +854,35 @@ export const HELP_EN: HelpTexts = {
         { p: "**Find similar pictures** also finds photos that look the same without being the same file: copies that were scaled down, recompressed by WhatsApp or saved again. For this, every photo gets a picture fingerprint from its thumbnail. Nearly single-color pictures such as sky, walls or dark shots are left out, as are pictures with very little structure. A group gathers the pictures that resemble its first picture, so a long series of similar shots gives several small groups. The first search takes longer, because every photo gets its fingerprint then. Here too the result comes as a message with **Hand off to File operations**, and it stays a suggestion." },
       ],
     },
+    "verw-ordner": {
+      title: "Tidy folders: choose how files are stored and named",
+      blocks: [
+        { p: "🛠 **Manage** › **Tidy folders** sets how the copies in the stream folder (subfolder “originals”) are sorted and named, and brings the files already there in line. The date from the timeline decides. Timeline, notes and original files stay unchanged." },
+        {
+          list: [
+            "**File type / year / month:** for large, mixed streams; photos, videos, documents and emails kept apart.",
+            "**File type / year:** for small streams with few files per year.",
+            "**Year / month:** by time only, all file types together.",
+            "**Year / month / day:** for very many files per day.",
+            "**Put the date in front of the file name:** for example “2024-06-12_IMG_0815.jpg”. If two files in one folder then have the same name, the second gets “ - 2”.",
+          ],
+        },
+        { p: "Before starting, the tab shows an example from the stream and the number of files affected and of folders. Nothing changes until **Tidy folders** is pressed. The choice applies per stream and from then on to newly added files as well. New streams start with File type / year / month and the date in the name; streams created earlier keep their previous layout until they are tidied for the first time. Another scheme can be chosen at any time." },
+        { p: "While tidying, the tab shows percentage, current file, time left and a log of the last 200 renames. **Cancel** stops: what has been moved stays moved, and running it again does the rest. At the end a report says what was moved and what stayed where it was, usually because a file is open in another program." },
+        { p: "The run stops by itself if the drive reports an error, if 10 files in a row fail or if 50 files take longer than 30 seconds. The message gives the reason; check the drive before trying again, and tidying once more does the rest. The app pauses briefly between batches." },
+        { note: "The full log is in the stream folder, in “cronostream-folders-log.txt” (old and new path, reasons for failures; every run is appended), reachable with **Open log**. The file also names private files; the display in the app does not." },
+        { p: "Tidying and deleting a stream do not run at the same time as importing, transferring, print export, backup, duplicating, checking the archive or rebuilding thumbnails. The app then says so." },
+      ],
+    },
     "verw-sicherung": {
       title: "Create a backup",
       blocks: [
         { p: "🛠 **Manage** › **Backup** › **Create backup**, then a target folder. A progress window shows “n of m files copied”; **Cancel** cleans up anything half-finished." },
         { p: "The result is a folder with the stream's name and a timestamp: files, thumbnails, database and history. The backup is itself a complete stream. To go back to it, use **Restore & trash…** › **Restore from backup** on the start screen: it creates a new copy and opens it (alternatively open it directly via **Open stream folder**)." },
         { p: "The target must not be inside the stream folder itself." },
-        { p: "**Update an existing backup…** brings an earlier backup up to date instead of copying everything again: choose the backup's folder; only new and changed files are copied, together with the current state of the database. Files that no longer exist in the stream stay in the backup, so a photo deleted by mistake is still there. A folder that is not a backup of this stream is refused. If the folder contains changes this stream does not have (for example a duplicate that was continued on its own) or belongs to a stream with another name, the app asks first. The folder's previous database stays in it as “cronostream.db.vor-aktualisierung”." },
+        { p: "**Update an existing backup…** brings an earlier backup up to date instead of copying everything again: choose the backup's folder; only new and changed files are copied, together with the current state of the database. Files that no longer exist in the stream stay in the backup, so a photo deleted by mistake is still there. A folder that is not a backup of this stream is refused. If the folder contains changes this stream does not have (for example a duplicate that was continued on its own) or belongs to a stream with another name, the app asks first. The folder's previous database stays in it as “cronostream.db.vor-aktualisierung”. Files that **Tidy folders** has moved or renamed since the last backup are renamed in the backup too instead of being copied a second time." },
+        { p: "While **Tidy folders** is running, no backup can be created or updated, and the other way round." },
+        { p: "The copies keep the files' modification date, also when restoring. Linked files are copied as real files; links that are left out are reported." },
       ],
     },
     "verw-archiv": {
@@ -878,7 +905,7 @@ export const HELP_EN: HelpTexts = {
     "log-ueberblick": {
       title: "What the history records",
       blocks: [
-        { p: "🛠 **Manage** › **History** lists every action, newest first: adding, removing, permanently deleting, renaming, date changes (by hand and by AI), replacing, setting changes in this stream and all changes to topic areas and phases." },
+        { p: "🛠 **Manage** › **History** lists every action, newest first: adding, removing, permanently deleting, renaming, date changes (by hand and by AI), replacing, notes, rotations, edited diary texts, setting changes in this stream and all changes to topic areas and phases." },
         {
           list: [
             "**Search the history:** finds entries by the file name at the time of the action.",
@@ -887,6 +914,7 @@ export const HELP_EN: HelpTexts = {
             "**Load more entries** at the end fetches older entries.",
           ],
         },
+        { p: "Notes, rotations and edited diary texts can be undone like everything else. Exceptions are permanently deleted files and the attachments of diary entries." },
       ],
     },
     "log-rueckgaengig": {
@@ -923,6 +951,7 @@ export const HELP_EN: HelpTexts = {
             "With unsaved changes, Esc or closing asks first (**Keep editing** / **Discard**).",
           ],
         },
+        { p: "If the window is closed or the app is quit from the system tray while diary text is unsaved, CronoStream asks first." },
       ],
     },
     "tb-lesen": {
@@ -931,6 +960,7 @@ export const HELP_EN: HelpTexts = {
         { p: "Entries appear in the documents lane with their first line, the date and the number of attachments. A click opens the entry for reading, **Edit** (or the pencil on the tile) for changing it. Clicking an attachment opens it in its default program." },
         { p: "If an entry has several viewable attachments, **Show files** shows them as a cluster, after which the entry opens again. A new entry is recorded in the history like an import and can be undone. Search also finds the text of diary entries." },
         { p: "**Link entries** arise when a web address is dragged into the window or the drop box: diary entries with a title, the address and an optional note. They have their own tile image, and the **Open page in browser** button opens the address in the default browser. In the edit dialog, title, address and note are separate fields; search also finds the note. If an address is dragged into an open diary dialog, it replaces the link address, otherwise it goes into the text." },
+        { p: "When restoring (trash, history or a deleted stream), the text of an entry is written again from the database. Attachments added from this version on can be brought back from their source file as long as it still exists. Images pasted from the clipboard have no source file." },
       ],
     },
     "aufn-aufnehmen": {
@@ -945,6 +975,7 @@ export const HELP_EN: HelpTexts = {
           ],
         },
         { p: "The recording appears on the timeline at the current time; its date source is “Recorded”." },
+        { p: "If a recording cannot be finished, for example because the disk is full, what was recorded is kept: free up space and try again. Before a finished recording that has not been added yet is discarded, the app asks, and likewise when the window is closed or the app is quit from the system tray. The same applies to unsaved diary text." },
       ],
     },
     "aufn-ffmpeg": {
@@ -1080,7 +1111,7 @@ export const HELP_EN: HelpTexts = {
             "**Hover zoom brake:** only applies to hover + zoom. **Step by step** stops after each step until the mouse moves. **Continuous** keeps zooming while the pointer rests. **Click only** (default) opens on resting and zooms only on click. When the brake does not apply at the moment, it is shown dimmed with a note and can still be set in advance.",
             "**Pointer follows the opened stack** (switch, off by default): when a stack fans out, the pointer jumps to the middle tile, whose file is shown large at the top. This helps with stacks at the edge. It only applies when a stack fans out (with “Zoom into timeline” only when zooming no longer suffices to dissolve it) and only where the window system allows it: X11, Windows and macOS, not a pure Wayland session.",
             "**Zoom levels:** the switches **Show week grid** and **Show hour grid** (both on by default) decide which grid levels the timeline shows. Without the week grid, the day grid starts as soon as a month fills the window; without the hour grid, it stays at the day grid however far the zoom goes.",
-            "**Mouse wheel opens and closes the detail view** (switch, on by default): one wheel step forward over the large preview of an opened stack opens the file, like a click. In the detail view, it takes about three steps back in a row to close it; a pause of over 0.6 seconds or a step forward resets the count. When an enlarged image returns into the frame while zooming out, the same scroll movement does not also close the detail view; the backward steps only count anew after a 0.7-second pause. With an enlarged image and over content that scrolls by itself (documents, texts), scrolling does not count. Afterwards the wheel briefly does not act on the timeline or the image zoom.",
+            "**Mouse wheel opens and closes the detail view** (switch, on by default): one wheel step forward over the large preview of an opened stack opens the file, like a click. In the detail view, it takes about three steps back in a row to close it; a pause of over 0.6 seconds or a step forward resets the count. When an enlarged image returns into the frame while zooming out, the same scroll movement does not also close the detail view; the backward steps only count anew after a 0.7-second pause. The wheel never closes emails, documents and diary entries; there it only scrolls the content. With an enlarged image, scrolling does not count either. Afterwards the wheel briefly does not act on the timeline or the image zoom.",
           ],
         },
       ],
@@ -1127,7 +1158,7 @@ export const HELP_EN: HelpTexts = {
             "**Windows:** afterwards the Windows uninstaller starts without asking again and removes the program itself.",
           ],
         },
-        { p: "On Windows, CronoStream can also be uninstalled as usual through the Windows settings (Apps). The uninstaller then removes the program, the start menu folder, the desktop shortcut and the autostart; with the option to delete the app data, settings and caches as well. Streams are always kept." },
+        { p: "On Windows, CronoStream can also be uninstalled as usual through the Windows settings (Apps). The uninstaller then removes the program, the start menu folder, the desktop shortcut, the autostart and always the caches (thumbnails, converted videos); with the option to delete the app data, the settings as well. Streams are always kept." },
         { note: "The app data also holds the saved histories of deleted streams. Once CronoStream has been removed, those streams can no longer be restored." },
       ],
     },
@@ -1182,7 +1213,7 @@ export const HELP_EN: HelpTexts = {
       blocks: [
         { p: "At the very bottom of the settings are the version, the copyright and a note that CronoStream is free software under the EUPL-1.2 license (free of charge and without warranty, with a link to the source code). **View open-source licenses** opens a searchable list titled “Licenses” that starts with CronoStream itself and covers all components used; a click shows the full license text." },
         { p: "The **coffee cup** (tooltip “Buy me a coffee”) in the header between ? and fullscreen, at the top right of the start screen, opens the donation page in the browser." },
-        { p: "**Updates:** by default, CronoStream asks cronostream.app at most once a day whether a newer version exists (a small file over HTTPS; only the IP address is transmitted, nothing about the computer, files or streams). If no usable answer comes from there, the former address felixheck.de is asked as a fallback, with the same file. If there is a newer version, a notice with **What's new?** and **Download** appears once per version; nothing is installed automatically. Both buttons are also in ⚙ › **About CronoStream** under Updates and open pages of cronostream.app in the browser, always in the interface language. Without a connection, the check stays silent. The switch **Check for updates automatically** turns it off (per computer), **Check now** asks at once and also reports when there is no connection; this can take up to 16 seconds." },
+        { p: "**Updates:** by default, CronoStream asks cronostream.app at most once a day whether a newer version exists (a small file over HTTPS; only the IP address is transmitted, nothing about the computer, files or streams). If there is a newer version, a notice with **What's new?** and **Download** appears once per version; nothing is installed automatically. Both buttons are also in ⚙ › **About CronoStream** under Updates and open pages of cronostream.app in the browser, always in the interface language. Without a connection, the check stays silent. The switch **Check for updates automatically** turns it off (per computer), **Check now** asks at once and also reports when there is no connection; this can take up to 8 seconds." },
       ],
     },
 

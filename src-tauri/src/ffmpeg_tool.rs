@@ -63,6 +63,11 @@ pub fn locate(tool: &str) -> Option<PathBuf> {
     search_dirs().into_iter().map(|dir| dir.join(&name)).find(|path| path.is_file())
 }
 
+/// Before the input of every ffmpeg or ffprobe that reads a file of the
+/// user's: a playlist that merely calls itself a video must not make them
+/// fetch what it names from the network.
+pub const LOCAL_FILES_ONLY: [&str; 2] = ["-protocol_whitelist", "file"];
+
 /// A `Command` for `tool`, ready to have arguments added. Falls back to the
 /// bare name when the tool is nowhere to be found, so the caller still gets
 /// the ordinary "could not be started" error rather than a special case.

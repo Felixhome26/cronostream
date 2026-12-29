@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
@@ -221,34 +221,83 @@ pub fn update_display_name(
 /// without a confirmation step, so this is deliberately cheap: one row per
 /// item, replaced wholesale, and emptying the field drops the row again.
 ///
-/// Not written to the action log: a note is typed character by character,
-/// and an entry per keystroke (or even per debounce window) would bury the
-/// imports and renames the log exists for.
+/// Logged through `record_steps`: a note is typed character by character,
+/// and the log keeps one entry for all of it.
 #[tauri::command(async)]
 pub fn update_note(app: AppHandle, state: State<AppStateHandle>, id: String, note: String) -> Result<(), String> {
     let guard = state.lock().map_err(|e| e.to_string())?;
     let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
 
     let trimmed = note.trim();
+    let entry = change_note(&current.conn, &id, (!trimmed.is_empty()).then_some(trimmed))?;
+    let _ = action_log::record_steps(&current.conn, ActionType::NoteChange, &[entry]);
     if trimmed.is_empty() {
-        current
-            .conn
-            .execute("DELETE FROM notes WHERE item_id = ?1", params![id])
-            .map_err(|e| crate::trf!("Konnte Notiz nicht löschen: {e}", e = e))?;
         return Ok(());
     }
-
-    set_note_text(&current.conn, &id, trimmed)?;
     if crate::privacy::note_hides_item(current, trimmed)? {
         let _ = app.emit(crate::privacy::NOTE_HID_ITEM_EVENT, ());
     }
     Ok(())
 }
 
+fn note_text(conn: &Connection, item_id: &str) -> Result<Option<String>, String> {
+    conn.query_row("SELECT text FROM notes WHERE item_id = ?1", params![item_id], |row| row.get(0))
+        .optional()
+        .map_err(|e| e.to_string())
+}
+
+/// Sets an item's note, or takes it away with `None`.
+pub(crate) fn put_note(conn: &Connection, item_id: &str, text: Option<&str>) -> Result<(), String> {
+    match text {
+        Some(text) => set_note_text(conn, item_id, text),
+        None => conn
+            .execute("DELETE FROM notes WHERE item_id = ?1", params![item_id])
+            .map(|_| ())
+            .map_err(|e| crate::trf!("Konnte Notiz nicht löschen: {e}", e = e)),
+    }
+}
+
+/// `put_note`, returning what the action log needs to take it back.
+fn change_note(conn: &Connection, item_id: &str, text: Option<&str>) -> Result<LogEntry, String> {
+    let before_value = note_text(conn, item_id)?;
+    put_note(conn, item_id, text)?;
+    Ok(LogEntry {
+        item_id: Some(item_id.to_string()),
+        label: item_label(conn, item_id),
+        before_value,
+        after_value: text.map(str::to_string),
+        before_source: None,
+    })
+}
+
+/// Turns items by `delta` degrees, wrapping into 0/90/180/270, and returns
+/// their new rotation. Purely a display-time transform (applied in the
+/// frontend): the stored original and thumbnail files are never touched.
+pub(crate) fn turn_items(conn: &Connection, item_ids: &[String], delta: i32) -> Result<Vec<i32>, String> {
+    let mut turned = Vec::new();
+    let mut entries = Vec::new();
+    for id in item_ids {
+        let before: i32 = conn
+            .query_row("SELECT rotation FROM items WHERE id = ?1", params![id], |row| row.get(0))
+            .map_err(|e| crate::trf!("Eintrag nicht gefunden: {e}", e = e))?;
+        let after = (before + delta).rem_euclid(360);
+        conn.execute("UPDATE items SET rotation = ?1 WHERE id = ?2", params![after, id])
+            .map_err(|e| crate::trf!("Konnte Drehung nicht speichern: {e}", e = e))?;
+        entries.push(LogEntry {
+            item_id: Some(id.clone()),
+            label: item_label(conn, id),
+            before_value: Some(before.to_string()),
+            after_value: Some(after.to_string()),
+            before_source: None,
+        });
+        turned.push(after);
+    }
+    let _ = action_log::record_steps(conn, ActionType::Rotate, &entries);
+    Ok(turned)
+}
+
 /// Replaces an item's note wholesale with `text`, which must already be
-/// trimmed and non-empty — the shared upsert `update_note` and
-/// `append_note_term` both reduce to once they've decided what the new text
-/// should be.
+/// trimmed and non-empty.
 fn set_note_text(conn: &Connection, item_id: &str, text: &str) -> Result<(), String> {
     let changed = conn
         .execute(
@@ -282,23 +331,16 @@ fn set_note_text(conn: &Connection, item_id: &str, text: &str) -> Result<(), Str
 /// whitespace-insensitively isn't attempted — exact trimmed match is
 /// enough for the common "I already tagged this" case) is left alone so
 /// running the action twice on the same files doesn't duplicate it.
-pub(crate) fn append_note_term(conn: &Connection, item_id: &str, term: &str) -> Result<(), String> {
-    let existing: Option<String> = conn
-        .query_row(
-            "SELECT text FROM notes WHERE item_id = ?1",
-            params![item_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?;
-
-    let next = match existing {
+///
+/// Returns the change for the action log, if there was one.
+pub(crate) fn append_note_term(conn: &Connection, item_id: &str, term: &str) -> Result<Option<LogEntry>, String> {
+    let next = match note_text(conn, item_id)? {
         None => term.to_string(),
-        Some(text) if text.split(',').any(|part| part.trim() == term) => return Ok(()),
+        Some(text) if text.split(',').any(|part| part.trim() == term) => return Ok(None),
         Some(text) => format!("{text}, {term}"),
     };
 
-    set_note_text(conn, item_id, &next)
+    change_note(conn, item_id, Some(&next)).map(Some)
 }
 
 /// Key for "Frühestes erlaubtes Jahr" — the lower bound for any date the
@@ -326,7 +368,7 @@ pub(crate) fn ensure_date_allowed(conn: &Connection, timestamp: &str) -> Result<
         return Err(crate::i18n::tr("Das Datum darf nicht in der Zukunft liegen.").to_string());
     }
     let min_year = earliest_date_year(conn);
-    if parsed.with_timezone(&chrono::Local).year() < min_year {
+    if crate::local_time::to_local(&parsed).year() < min_year {
         return Err(crate::trf!("Das Datum darf nicht vor dem Jahr {min_year} liegen.", min_year = min_year));
     }
     Ok(())
@@ -467,26 +509,13 @@ pub async fn update_timestamps_batch(app: AppHandle, entries: Vec<TimestampEntry
 }
 
 /// Rotates an item already in the project by `delta` degrees (±90/180),
-/// wrapping into 0/90/180/270 and persisting it on the item's own row —
-/// this is purely a display-time transform (applied in the frontend), the
-/// stored original and thumbnail files are never touched.
+/// see `turn_items`.
 #[tauri::command(async)]
 pub fn rotate_item(state: State<AppStateHandle>, id: String, delta: i32) -> Result<i32, String> {
     let guard = state.lock().map_err(|e| e.to_string())?;
     let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
 
-    let existing: i32 = current
-        .conn
-        .query_row("SELECT rotation FROM items WHERE id = ?1", params![id], |row| row.get(0))
-        .map_err(|e| crate::trf!("Eintrag nicht gefunden: {e}", e = e))?;
-    let new_rotation = (((existing + delta) % 360) + 360) % 360;
-
-    current
-        .conn
-        .execute("UPDATE items SET rotation = ?1 WHERE id = ?2", params![new_rotation, id])
-        .map_err(|e| crate::trf!("Konnte Drehung nicht speichern: {e}", e = e))?;
-
-    Ok(new_rotation)
+    Ok(turn_items(&current.conn, &[id], delta)?[0])
 }
 
 /// Takes a file off the timeline. Nothing is deleted by default: the row
@@ -504,11 +533,14 @@ pub fn rotate_item(state: State<AppStateHandle>, id: String, delta: i32) -> Resu
 /// asking the user to be careful about something that is now reversible
 /// (when the setting is off).
 #[tauri::command(async)]
-pub fn remove_item(state: State<AppStateHandle>, id: String) -> Result<(), String> {
+/// Returns whether the file was meant to be deleted but could not be; the
+/// item is then in the trash.
+pub fn remove_item(state: State<AppStateHandle>, id: String) -> Result<bool, String> {
     let guard = state.lock().map_err(|e| e.to_string())?;
     let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
     let conn = &current.conn;
 
+    let mut kept = false;
     let label = item_label(conn, &id);
     let changed = conn
         .execute(
@@ -522,14 +554,16 @@ pub fn remove_item(state: State<AppStateHandle>, id: String) -> Result<(), Strin
 
         if delete_files_on_remove(conn) {
             let mut deletions = PendingDeletions::default();
-            if let Some(purged_label) = purge_item_row(conn, &id, &mut deletions) {
+            if let Some(purged_label) = purge_item_row(conn, &current.path, &id, &mut deletions) {
                 let _ = action_log::record(conn, ActionType::Purge, &[LogEntry::gone(&purged_label)]);
+                // No transaction here: the row's DELETE has already committed.
+                deletions.run(&current.path);
+            } else {
+                kept = true;
             }
-            // No transaction here: the row's DELETE has already committed.
-            deletions.run(&current.path);
         }
     }
-    Ok(())
+    Ok(kept)
 }
 
 /// Deletes one already-removed item's in-project copy, thumbnail and row —
@@ -542,7 +576,15 @@ pub fn remove_item(state: State<AppStateHandle>, id: String) -> Result<(), Strin
 /// The files themselves are only queued in `deletions`: the caller runs
 /// them once the row's deletion has committed, so a failed commit can never
 /// leave a row whose file is already gone.
-pub(crate) fn purge_item_row(conn: &Connection, item_id: &str, deletions: &mut PendingDeletions) -> Option<String> {
+///
+/// `None`, with the row left in the trash, also when one of its files cannot
+/// be deleted (see `project_files::can_remove`).
+pub(crate) fn purge_item_row(
+    conn: &Connection,
+    project_path: &Path,
+    item_id: &str,
+    deletions: &mut PendingDeletions,
+) -> Option<String> {
     let (stored_path, thumbnail_path, label, file_type): (String, Option<String>, String, String) = conn
         .query_row(
             "SELECT stored_path, thumbnail_path, COALESCE(display_name, original_filename), file_type
@@ -554,9 +596,20 @@ pub(crate) fn purge_item_row(conn: &Connection, item_id: &str, deletions: &mut P
         .ok()
         .flatten()?;
 
+    let is_diary = file_type == crate::diary::DIARY_KIND;
+    let mut files = vec![stored_path.clone()];
+    files.extend(thumbnail_path.clone());
+    if is_diary {
+        files.extend(crate::diary::attachment_paths(conn, item_id));
+    }
+    if !files.iter().all(|file| crate::project_files::can_remove(project_path, Path::new(file))) {
+        return None;
+    }
+
     conn.execute("DELETE FROM items WHERE id = ?1", params![item_id]).ok()?;
+    let _ = action_log::forget_texts(conn, item_id);
     deletions.item_files(&stored_path, thumbnail_path.as_deref());
-    if file_type == crate::diary::DIARY_KIND {
+    if is_diary {
         crate::diary::purge_diary_files(conn, item_id, &stored_path, deletions);
     }
     Some(label)
@@ -582,7 +635,7 @@ pub async fn remove_items_by_source_paths(
     app: AppHandle,
     paths: Vec<String>,
     operation_id: String,
-) -> Result<(), String> {
+) -> Result<Removal, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppStateHandle>();
         let guard = state.lock().map_err(|e| e.to_string())?;
@@ -605,11 +658,19 @@ pub async fn remove_items_by_source_paths(
 
         remove_items_by_ids(conn, &current.path, &ids, |done, total, current_label| {
             crate::progress::emit_progress(&app, &operation_id, done, total, current_label);
-        })?;
-        Ok(())
+        })
     })
     .await
     .map_err(|e| crate::trf!("Hintergrund-Aufgabe fehlgeschlagen: {e}", e = e))?
+}
+
+#[derive(serde::Serialize, Clone, Copy, Debug, PartialEq)]
+pub struct Removal {
+    /// How many items left the timeline.
+    pub removed: usize,
+    /// How many of them were to be deleted for good but could not be, and
+    /// are in the trash instead.
+    pub kept: usize,
 }
 
 /// The shared bulk-removal core: soft-removes every live item in `ids`,
@@ -635,8 +696,9 @@ pub(crate) fn remove_items_by_ids(
     project_path: &Path,
     ids: &[String],
     mut on_progress: impl FnMut(usize, usize, &str),
-) -> Result<usize, String> {
+) -> Result<Removal, String> {
     let now = chrono::Utc::now().to_rfc3339();
+    let mut kept = 0usize;
     let mut removed_ids = Vec::new();
     let mut entries = Vec::new();
     let total = ids.len();
@@ -677,13 +739,14 @@ pub(crate) fn remove_items_by_ids(
                 .iter()
                 .enumerate()
                 .filter_map(|(done, id)| {
-                    let purged = purge_item_row(&tx, id, &mut deletions);
+                    let purged = purge_item_row(&tx, project_path, id, &mut deletions);
                     if let Some(label) = &purged {
                         on_progress(done + 1, purge_total, label);
                     }
                     purged.map(|label| LogEntry::gone(&label))
                 })
                 .collect();
+            kept = purge_total - purged_entries.len();
             if !purged_entries.is_empty() {
                 let _ = action_log::record(&tx, ActionType::Purge, &purged_entries);
             }
@@ -692,7 +755,7 @@ pub(crate) fn remove_items_by_ids(
 
     tx.commit().map_err(|e| e.to_string())?;
     deletions.run(project_path);
-    Ok(removed_ids.len())
+    Ok(Removal { removed: removed_ids.len(), kept })
 }
 
 /// Fetches the full extracted text for a Word/ODT/RTF/txt item, for the
@@ -705,6 +768,7 @@ pub fn get_item_text(state: State<AppStateHandle>, id: String) -> Result<Option<
     let (text, filename, stored_path): (Option<String>, String, String) = {
         let guard = state.lock().map_err(|e| e.to_string())?;
         let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
+        crate::privacy::ensure_visible(current, &id)?;
         current
             .conn
             .query_row(
@@ -759,6 +823,7 @@ pub fn get_item_email_recipients(state: State<AppStateHandle>, id: String) -> Re
 fn email_stored_path(state: &State<AppStateHandle>, id: &str) -> Result<String, String> {
     let guard = state.lock().map_err(|e| e.to_string())?;
     let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
+    crate::privacy::ensure_visible(current, id)?;
     current
         .conn
         .query_row("SELECT stored_path FROM items WHERE id = ?1", params![id], |row| row.get(0))
@@ -771,12 +836,37 @@ pub fn get_item_email_attachments(state: State<AppStateHandle>, id: String) -> R
     crate::email::list_attachments(Path::new(&stored_path))
 }
 
-/// Extracts one attachment into a temp folder and returns its path; the
-/// frontend then opens it with the system's default program.
+/// Where opened mail attachments lie until the app is closed: in its own
+/// cache folder, not in the system's temporary one, which every user of the
+/// computer can look into.
+fn attachments_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path().app_cache_dir().map(|dir| dir.join("attachments")).map_err(|e| e.to_string())
+}
+
+/// Clears them away, at the start (after a crash) and at the end. One still
+/// open in another program stays on Windows until the next time.
+pub fn clear_attachments(app: &AppHandle) {
+    if let Ok(dir) = attachments_dir(app) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    // Where versions up to December 2026 put them.
+    let _ = std::fs::remove_dir_all(std::env::temp_dir().join("cronostream-attachments"));
+}
+
+/// Extracts one attachment and returns its path; the frontend then opens it
+/// with the system's default program.
 #[tauri::command(async)]
-pub fn extract_item_email_attachment(state: State<AppStateHandle>, id: String, index: usize) -> Result<String, String> {
+pub fn extract_item_email_attachment(app: AppHandle, state: State<AppStateHandle>, id: String, index: usize) -> Result<String, String> {
     let stored_path = email_stored_path(&state, &id)?;
-    let dest = std::env::temp_dir().join("cronostream-attachments").join(format!("{id}-{index}"));
+    let root = attachments_dir(&app)?;
+    let dest = root.join(format!("{id}-{index}"));
+    std::fs::create_dir_all(&dest).map_err(|e| crate::trf!("Konnte den Zwischenspeicher nicht anlegen: {e}", e = e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| crate::trf!("Konnte den Zwischenspeicher nicht anlegen: {e}", e = e))?;
+    }
     let target = crate::email::save_attachment(Path::new(&stored_path), index, &dest)?;
     Ok(target.to_string_lossy().into_owned())
 }
@@ -817,7 +907,7 @@ pub fn search_items(
     let guard = state.lock().map_err(|e| e.to_string())?;
     let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
 
-    let needle = query.map(|q| q.trim().to_lowercase()).filter(|q| !q.is_empty());
+    let needle = query.map(|q| crate::search_text::fold(q.trim())).filter(|q| !q.is_empty());
     let from = from.filter(|d| !d.is_empty());
     let to = to.filter(|d| !d.is_empty());
 
@@ -870,7 +960,7 @@ pub fn search_items(
         // search hit the user then couldn't be taken to would be worse
         // than no hit at all.
         let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(&timestamp) else { continue };
-        let day = parsed.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string();
+        let day = crate::local_time::to_local(&parsed).format("%Y-%m-%d").to_string();
         if from.as_deref().is_some_and(|f| day.as_str() < f) {
             continue;
         }
@@ -879,11 +969,11 @@ pub fn search_items(
         }
 
         if let Some(needle) = &needle {
-            let hit = display_name.as_deref().is_some_and(|n| n.to_lowercase().contains(needle))
-                || original_filename.to_lowercase().contains(needle)
-                || text.as_deref().is_some_and(|t| t.to_lowercase().contains(needle))
-                || note.as_deref().is_some_and(|n| n.to_lowercase().contains(needle))
-                || attachment_names.as_deref().is_some_and(|n| n.to_lowercase().contains(needle));
+            let hit = display_name.as_deref().is_some_and(|n| crate::search_text::fold(n).contains(needle))
+                || crate::search_text::fold(&original_filename).contains(needle)
+                || text.as_deref().is_some_and(|t| crate::search_text::fold(t).contains(needle))
+                || note.as_deref().is_some_and(|n| crate::search_text::fold(n).contains(needle))
+                || attachment_names.as_deref().is_some_and(|n| crate::search_text::fold(n).contains(needle));
             if !hit {
                 continue;
             }
@@ -999,10 +1089,35 @@ mod tests {
 
         let removed = remove_items_by_ids(&conn, &project, &["a".to_string()], |_, _, _| {}).unwrap();
 
-        assert_eq!(removed, 1);
+        assert_eq!(removed, Removal { removed: 1, kept: 0 });
         assert!(!row_exists(&conn, "a"));
         assert!(!stored.exists());
         assert!(!thumb.exists());
+    }
+
+    /// The folder without write access stands in for a file another program
+    /// holds open on Windows.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_deleted_stays_in_the_trash() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = Scratch::new();
+        let project = scratch.0.join("P");
+        fs::create_dir_all(&project).unwrap();
+        let conn = crate::project::open_project_db(&project).unwrap();
+        settings::set(&conn, DELETE_FILES_ON_REMOVE_KEY, "true").unwrap();
+        let stored = file_in(&project, "originals/2024/01/a.jpg");
+        let thumb = file_in(&project, "thumbnails/2024/01/a.jpg");
+        insert_item(&conn, "a", &stored, &thumb);
+        let folder = stored.parent().unwrap();
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let removed = remove_items_by_ids(&conn, &project, &["a".to_string()], |_, _, _| {});
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert_eq!(removed.unwrap(), Removal { removed: 1, kept: 1 });
+        let trashed: bool = conn.query_row("SELECT removed_at IS NOT NULL FROM items WHERE id = 'a'", [], |r| r.get(0)).unwrap();
+        assert!(trashed && stored.exists() && thumb.exists());
     }
 
     /// A project folder copied by hand still has the original's paths in

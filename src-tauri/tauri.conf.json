@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "CronoStream",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "identifier": "com.felixheck.cronostream",
   "build": {
     "beforeDevCommand": "node scripts/fetch-pdfium.mjs && node scripts/fetch-ffmpeg.mjs && npm run dev",
@@ -16,6 +16,8 @@
         "title": "CronoStream",
         "width": 1280,
         "height": 800,
+        "minWidth": 780,
+        "minHeight": 580,
         "fullscreen": false,
         "maximized": true,
         "backgroundColor": "#0a0a0e"

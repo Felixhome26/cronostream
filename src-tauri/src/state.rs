@@ -16,7 +16,6 @@ pub struct CurrentProject {
 #[derive(Default)]
 pub struct PrivacySession {
     pub revealed: bool,
-    pub failed_attempts: u32,
 }
 
 #[derive(Default)]

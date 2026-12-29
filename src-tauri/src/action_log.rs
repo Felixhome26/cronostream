@@ -49,6 +49,10 @@ pub enum Field {
     Content,
     /// The vertical order of the Themenbereiche.
     Order,
+    Note,
+    Rotation,
+    /// The text of a diary entry.
+    Text,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -68,6 +72,11 @@ pub enum ActionType {
     /// The in-project file was swapped for another version of itself (e.g.
     /// a later compressed video). Undone by re-importing the source file.
     Replace,
+    NoteChange,
+    Rotate,
+    /// The text of a diary entry. Its date is a `DateChange`; attachments
+    /// are not recorded, since a removed one is deleted at once.
+    DiaryEdit,
     // Life phases (`phases.rs`). Their entries live in
     // `action_log_phase_entry`, not `action_log_entry` — `is_phase` says
     // which table an action's entries are in.
@@ -95,6 +104,9 @@ impl ActionType {
             ActionType::AiDateChange => "ai_date_change",
             ActionType::SettingChange => "setting_change",
             ActionType::Replace => "replace",
+            ActionType::NoteChange => "note_change",
+            ActionType::Rotate => "rotate",
+            ActionType::DiaryEdit => "diary_edit",
             ActionType::PhaseGroupCreate => "phase_group_create",
             ActionType::PhaseGroupUpdate => "phase_group_update",
             ActionType::PhaseGroupReorder => "phase_group_reorder",
@@ -115,6 +127,9 @@ impl ActionType {
             "ai_date_change" => ActionType::AiDateChange,
             "setting_change" => ActionType::SettingChange,
             "replace" => ActionType::Replace,
+            "note_change" => ActionType::NoteChange,
+            "rotate" => ActionType::Rotate,
+            "diary_edit" => ActionType::DiaryEdit,
             "phase_group_create" => ActionType::PhaseGroupCreate,
             "phase_group_update" => ActionType::PhaseGroupUpdate,
             "phase_group_reorder" => ActionType::PhaseGroupReorder,
@@ -133,6 +148,9 @@ impl ActionType {
             ActionType::DateChange | ActionType::AiDateChange => Field::Timestamp,
             ActionType::SettingChange => Field::Setting,
             ActionType::Replace => Field::File,
+            ActionType::NoteChange => Field::Note,
+            ActionType::Rotate => Field::Rotation,
+            ActionType::DiaryEdit => Field::Text,
             ActionType::PhaseGroupCreate
             | ActionType::PhaseGroupRemove
             | ActionType::PhaseCreate
@@ -220,7 +238,7 @@ fn now_millis() -> i64 {
 /// itself has already happened by the time this is called.
 pub fn record(conn: &Connection, action_type: ActionType, entries: &[LogEntry]) -> Result<i64, String> {
     if entries.is_empty() {
-        return Err("Protokolleintrag ohne Inhalt".to_string());
+        return Err(crate::i18n::tr("Protokolleintrag ohne Inhalt").to_string());
     }
 
     let now = now_millis();
@@ -254,6 +272,10 @@ pub fn record(conn: &Connection, action_type: ActionType, entries: &[LogEntry]) 
         return Ok(action_id);
     }
 
+    insert_action(conn, action_type, entries, now)
+}
+
+fn insert_action(conn: &Connection, action_type: ActionType, entries: &[LogEntry], now: i64) -> Result<i64, String> {
     conn.execute(
         "INSERT INTO action_log (performed_at, action_type) VALUES (?1, ?2)",
         params![now, action_type.as_str()],
@@ -266,6 +288,47 @@ pub fn record(conn: &Connection, action_type: ActionType, entries: &[LogEntry]) 
     }
 
     Ok(action_id)
+}
+
+/// Records a change that arrives in many small steps: a note, saved as it is
+/// typed, or a picture turned three times to get it upright. Steps on the
+/// same file within `GROUPING_WINDOW_MS` stay one entry from the first state
+/// to the last, and one that ends where it began disappears again. Different
+/// files are never folded together. Entries without a change are left out.
+pub fn record_steps(conn: &Connection, action_type: ActionType, entries: &[LogEntry]) -> Result<(), String> {
+    let entries: Vec<LogEntry> = entries.iter().filter(|e| e.before_value != e.after_value).cloned().collect();
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let now = now_millis();
+    if let ([entry], Some(action_id)) = (entries.as_slice(), coalesce_target(conn, action_type, now, entries.len(), "action_log_entry")?) {
+        let (item_id, before): (Option<String>, Option<String>) = conn
+            .query_row("SELECT item_id, before_value FROM action_log_entry WHERE action_id = ?1", params![action_id], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .map_err(|e| crate::trf!("Konnte Protokoll nicht lesen: {e}", e = e))?;
+        if item_id == entry.item_id {
+            let written = if before == entry.after_value {
+                conn.execute("DELETE FROM action_log_entry WHERE action_id = ?1", params![action_id])
+                    .and_then(|_| conn.execute("DELETE FROM action_log WHERE id = ?1", params![action_id]))
+            } else {
+                conn.execute("UPDATE action_log_entry SET after_value = ?1 WHERE action_id = ?2", params![entry.after_value, action_id])
+                    .and_then(|_| conn.execute("UPDATE action_log SET performed_at = ?1 WHERE id = ?2", params![now, action_id]))
+            };
+            return written.map(|_| ()).map_err(|e| crate::trf!("Konnte Protokoll nicht schreiben: {e}", e = e));
+        }
+    }
+    insert_action(conn, action_type, &entries, now).map(|_| ())
+}
+
+/// Takes the wording of notes and diary texts out of the entries of a file
+/// that is being deleted for good; what happened and when stays.
+pub fn forget_texts(conn: &Connection, item_id: &str) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE action_log_entry SET before_value = NULL, after_value = NULL
+         WHERE item_id = ?1 AND action_id IN (SELECT id FROM action_log WHERE action_type IN (?2, ?3))",
+        params![item_id, ActionType::NoteChange.as_str(), ActionType::DiaryEdit.as_str()],
+    )
 }
 
 fn insert_entry(conn: &Connection, action_id: i64, entry: &LogEntry) -> Result<(), String> {
@@ -1009,5 +1072,50 @@ mod tests {
         )
         .unwrap();
         assert!(later_conflicts(&conn, first_entry).unwrap().is_empty());
+    }
+
+    fn step(item: &str, before: Option<&str>, after: Option<&str>) -> LogEntry {
+        LogEntry {
+            item_id: Some(item.into()),
+            label: item.into(),
+            before_value: before.map(Into::into),
+            after_value: after.map(Into::into),
+            before_source: None,
+        }
+    }
+
+    fn values(conn: &Connection) -> Vec<(String, Option<String>, Option<String>)> {
+        let mut stmt = conn.prepare("SELECT item_id, before_value, after_value FROM action_log_entry ORDER BY id").unwrap();
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap();
+        rows.collect::<Result<_, _>>().unwrap()
+    }
+
+    #[test]
+    fn a_note_typed_in_steps_is_one_entry_per_file() {
+        let conn = test_conn();
+        let note = |item, before, after| record_steps(&conn, ActionType::NoteChange, &[step(item, before, after)]).unwrap();
+        note("a", None, Some("O"));
+        note("a", Some("O"), Some("Oma"));
+        note("a", Some("Oma"), Some("Oma"));
+        note("b", None, Some("Opa"));
+        let text = |t: &str| Some(t.to_string());
+        assert_eq!(values(&conn), [("a".into(), None, text("Oma")), ("b".into(), None, text("Opa"))]);
+
+        note("b", Some("Opa"), None);
+        assert_eq!(values(&conn).len(), 1, "back where it began: nothing happened");
+        let actions: i64 = conn.query_row("SELECT COUNT(*) FROM action_log", [], |row| row.get(0)).unwrap();
+        assert_eq!(actions, 1);
+
+        forget_texts(&conn, "a").unwrap();
+        assert_eq!(values(&conn), [("a".into(), None, None)]);
+    }
+
+    #[test]
+    fn a_step_after_an_undone_one_starts_anew() {
+        let conn = test_conn();
+        record_steps(&conn, ActionType::Rotate, &[step("a", Some("0"), Some("90"))]).unwrap();
+        conn.execute("UPDATE action_log_entry SET reverted = 1", []).unwrap();
+        record_steps(&conn, ActionType::Rotate, &[step("a", Some("0"), Some("90"))]).unwrap();
+        assert_eq!(values(&conn).len(), 2);
     }
 }

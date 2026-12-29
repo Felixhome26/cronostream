@@ -47,13 +47,22 @@ pub fn store_dir(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_local_data_dir().ok().map(|dir| dir.join(DIR_NAME))
 }
 
+/// Without the invisible characters that set the writing direction. In a
+/// file name they only serve to disguise it: `rechnung<RLO>fdp.exe` is shown
+/// as `rechnungexe.pdf`.
+pub fn without_direction_marks(name: &str) -> String {
+    name.chars()
+        .filter(|c| !matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}'))
+        .collect()
+}
+
 /// A file name that is safe on every system, from a name a mail program or
 /// a mail's subject suggests: only its last path component (a name like
 /// `..\..\evil.exe` or `a/b.eml` must not leave the stored file's folder),
-/// no characters Windows forbids, no control characters, no reserved
-/// device names, no trailing dots or spaces, and not too long.
+/// no characters Windows forbids, no control characters, no direction
+/// marks, no reserved device names, no trailing dots or spaces, and not too long.
 pub fn sanitize_file_name(raw: &str, fallback: &str) -> String {
-    let last = raw.rsplit(['/', '\\']).next().unwrap_or("");
+    let last = without_direction_marks(raw.rsplit(['/', '\\']).next().unwrap_or(""));
     let mut name: String = last
         .chars()
         .map(|c| if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') { '_' } else { c })
@@ -119,6 +128,18 @@ pub fn is_in_store(store: &Path, path: &Path) -> bool {
 /// files.
 pub fn discard(store: &Path, path: &Path) {
     remove_slot(store, path);
+}
+
+/// Every file in the store.
+pub fn stored_files(store: &Path) -> Vec<PathBuf> {
+    let Ok(slots) = fs::read_dir(store) else { return Vec::new() };
+    slots
+        .flatten()
+        .filter_map(|slot| fs::read_dir(slot.path()).ok())
+        .flat_map(|files| files.flatten())
+        .filter(|file| file.file_type().is_ok_and(|t| t.is_file()))
+        .map(|file| file.path())
+        .collect()
 }
 
 /// Clears stored files that nothing refers to any more and that are older
@@ -272,6 +293,7 @@ fn copy_keeping_mtime(store: &Path, path: &Path) -> io::Result<PathBuf> {
     let file = new_slot(store, &name)?;
     let result = (|| {
         fs::copy(path, &file)?;
+        crate::safe_io::make_writable(&file)?;
         if let Ok(modified) = fs::metadata(path).and_then(|m| m.modified()) {
             let f = fs::OpenOptions::new().write(true).open(&file)?;
             f.set_modified(modified)?;
@@ -347,6 +369,9 @@ mod tests {
         assert_eq!(sanitize_file_name("", "x"), "x");
         assert_eq!(sanitize_file_name("con.msg", "x"), "_con.msg");
         assert_eq!(sanitize_file_name("Bericht. ", "x"), "Bericht");
+        assert_eq!(sanitize_file_name("rechnung\u{202E}fdp.exe", "x"), "rechnungfdp.exe");
+        assert_eq!(sanitize_file_name("\u{2066}a\u{2069}\u{200E}\u{200F}\u{061C}.pdf\u{202C}", "x"), "a.pdf");
+        assert_eq!(sanitize_file_name("con\u{200E}", "x"), "_con");
         let long = format!("{}.msg", "ä".repeat(300));
         let short = sanitize_file_name(&long, "x");
         assert!(short.ends_with(".msg") && short.chars().count() == MAX_NAME_CHARS, "{short}");

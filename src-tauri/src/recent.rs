@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -29,18 +29,51 @@ pub fn load_recent(app: &AppHandle) -> Vec<RecentProjectEntry> {
     let Ok(path) = recent_file_path(app) else {
         return Vec::new();
     };
-    let Ok(contents) = fs::read_to_string(&path) else {
-        return Vec::new();
-    };
-    serde_json::from_str(&contents).unwrap_or_default()
+    read_list(&path)
+}
+
+/// The list as last written, kept beside it.
+fn copy_of(path: &Path) -> PathBuf {
+    path.with_extension("json.sicherung")
+}
+
+fn parse_list(path: &Path) -> Result<Vec<RecentProjectEntry>, std::io::Error> {
+    Ok(serde_json::from_slice(&fs::read(path)?)?)
+}
+
+/// A list that cannot be read (a crash, a full disk, a hand that slipped) is
+/// put aside and the kept copy takes its place, so the start screen does not
+/// come up empty as if there had never been a stream.
+fn read_list(path: &Path) -> Vec<RecentProjectEntry> {
+    let copy = copy_of(path);
+    match parse_list(path) {
+        Ok(list) => {
+            if !copy.exists() {
+                let _ = fs::copy(path, &copy);
+            }
+            list
+        }
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied) => Vec::new(),
+        Err(e) => {
+            eprintln!("Liste der Streams nicht lesbar: {e}");
+            let _ = fs::rename(path, path.with_extension("json.defekt"));
+            let list = parse_list(&copy).unwrap_or_default();
+            if !list.is_empty() {
+                let _ = fs::copy(&copy, path);
+            }
+            list
+        }
+    }
 }
 
 fn save_recent(app: &AppHandle, list: &[RecentProjectEntry]) -> Result<(), String> {
     let path = recent_file_path(app)?;
     let contents = serde_json::to_string_pretty(list)
         .map_err(|e| crate::trf!("Konnte zuletzt genutzte Streams nicht speichern: {e}", e = e))?;
-    crate::safe_io::write_durably(&path, contents)
-        .map_err(|e| crate::trf!("Konnte zuletzt genutzte Streams nicht speichern: {e}", e = e))
+    crate::safe_io::write_durably(&path, &contents)
+        .map_err(|e| crate::trf!("Konnte zuletzt genutzte Streams nicht speichern: {e}", e = e))?;
+    let _ = crate::safe_io::write_durably(&copy_of(&path), &contents);
+    Ok(())
 }
 
 /// Adds (or bumps) a project at the top of the recent-projects list.
@@ -90,5 +123,30 @@ pub fn rename_recent(app: &AppHandle, path: &str, new_name: &str) -> Result<(), 
             save_recent(app, &list)
         }
         None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_broken_list_comes_back_from_its_copy() {
+        let dir = std::env::temp_dir().join(format!("cronostream-recent-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(RECENT_FILENAME);
+        assert!(read_list(&path).is_empty());
+
+        let good = r#"[{"path":"/a","name":"A","last_opened":"2024-01-01T00:00:00Z"}]"#;
+        fs::write(&path, good).unwrap();
+        assert_eq!(read_list(&path).len(), 1);
+
+        for broken in ["", "[{\"path\":", "\u{0}\u{0}\u{0}"] {
+            fs::write(&path, broken).unwrap();
+            assert_eq!(read_list(&path)[0].name, "A");
+            assert_eq!(fs::read_to_string(&path).unwrap(), good);
+            assert_eq!(fs::read_to_string(path.with_extension("json.defekt")).unwrap(), broken);
+        }
+        fs::remove_dir_all(&dir).ok();
     }
 }

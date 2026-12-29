@@ -49,6 +49,7 @@ jobs:
           npx tauri build --bundles nsis
         env:
           GH_TOKEN: ${{ github.token }}
+          FFMPEG_REPOSITORY: ${{ github.repository }}
 
       # Short retention: artifacts count against the account's storage quota.
       - uses: actions/upload-artifact@v4

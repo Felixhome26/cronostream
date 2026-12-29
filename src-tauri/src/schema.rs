@@ -1,4 +1,13 @@
 pub const SCHEMA: &str = r#"
+-- Renames "Ordner aufräumen" is about to do or has done, relative to the
+-- project folder, kept until the stream is next opened so that a crash in
+-- between can be repaired (see `folder_tidy::recover`).
+CREATE TABLE IF NOT EXISTS file_moves (
+    item_id TEXT PRIMARY KEY,
+    old_path TEXT NOT NULL,
+    new_path TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS items (
     id TEXT PRIMARY KEY,
     original_filename TEXT NOT NULL,
@@ -68,7 +77,9 @@ CREATE TABLE IF NOT EXISTS diary_attachments (
     stored_path TEXT NOT NULL,
     file_type TEXT NOT NULL,
     position INTEGER NOT NULL DEFAULT 0,
-    added_at TEXT NOT NULL
+    added_at TEXT NOT NULL,
+    -- Where it was added from; NULL if unknown.
+    source_path TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_diary_attachments_diary ON diary_attachments(diary_id, position);
@@ -338,6 +349,19 @@ pub fn migrate(conn: &rusqlite::Connection) -> Result<(), String> {
         )
         .map_err(|e| crate::trf!("Konnte Datenbank nicht aktualisieren: {e}", e = e))?;
         crate::settings::set(conn, BACKFILL_DONE_KEY, "1")?;
+    }
+
+    // Where an attachment was added from, to fetch it again if its copy is
+    // lost; and what a print export wrote, to recognise its own files.
+    for (table, column) in [("diary_attachments", "source_path"), ("print_exports", "file_hash")] {
+        let exists = conn
+            .prepare("SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2")
+            .and_then(|mut stmt| stmt.exists([table, column]))
+            .unwrap_or(false);
+        if !exists {
+            conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} TEXT"), [])
+                .map_err(|e| crate::trf!("Konnte Datenbank nicht aktualisieren: {e}", e = e))?;
+        }
     }
 
     // The perceptual fingerprint of a photo (see `similar_images`), cached

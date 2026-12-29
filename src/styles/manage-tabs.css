@@ -397,8 +397,13 @@
   margin: 0;
 }
 
-.timeline-search__query {
+.timeline-search > .search-history {
+  flex: 1 0 auto;
   width: 15rem;
+}
+
+.timeline-search__query {
+  width: 100%;
   padding: 0.35rem 0.6rem;
 }
 
@@ -458,14 +463,30 @@
 }
 
 .timeline-search__status {
-  min-width: 5.5rem;
+  /* As a width, not a flex-basis: only that counts towards the bar's own. */
+  flex: none;
+  width: 5rem;
   text-align: center;
   font-size: 0.78rem;
   font-variant-numeric: tabular-nums;
   color: var(--cs-text-muted);
 }
 
-.timeline-search__status--warn {
+/* "No matches …" as a pill of its own under the bar. */
+.timeline-search__message {
+  position: absolute;
+  top: calc(100% + 0.35rem);
+  right: 0;
+  max-width: 100%;
+  padding: 0.3rem 0.8rem;
+  border: 1px solid var(--cs-border-strong);
+  border-radius: 1rem;
+  background: var(--cs-surface);
+  font-size: 0.78rem;
+  color: var(--cs-text-muted);
+}
+
+.timeline-search__message--warn {
   color: var(--cs-danger);
 }
 
@@ -713,10 +734,6 @@
 
 .protocol__progress .progress-bar {
   margin-bottom: 0.3rem;
-}
-
-.protocol__progress .progress-bar__status {
-  margin: 0;
 }
 
 .protocol__list,
@@ -971,16 +988,20 @@
   text-align: left;
   white-space: normal;
   box-shadow: 0 4px 12px rgba(var(--cs-shadow-rgb), calc(0.35 * var(--cs-shadow-k)));
-  opacity: 0;
-  visibility: hidden;
+  /* Not just invisible: a hidden box still widens the scroll area. */
+  display: none;
   pointer-events: none;
   z-index: 20;
 }
 
 .warning-hint:hover::after,
 .warning-hint:focus-visible::after {
-  opacity: 1;
-  visibility: visible;
+  display: block;
+}
+
+.warning-hint--left::after {
+  left: auto;
+  right: calc(100% + 0.5rem);
 }
 
 /* ---------- Disk search tab (festplattenweite Suche) ---------- */
@@ -988,8 +1009,15 @@
 /* Sized to its own content (filters/progress), not flex:1 — the actual
    results render below it via `FileTileGrid`, which is the element that
    should flex to fill whatever space remains in `.file-browser__main`. */
+/* Scrolls in a low window; with results below, they keep a share of it. */
+.disk-search--with-results {
+  max-height: 60%;
+}
+
 .disk-search {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 1rem;
@@ -1017,20 +1045,60 @@
    a search is running or done, so the tile grid/preview get the rest of
    the vertical space. */
 .disk-search__collapsed-bar {
+  position: relative;
   display: flex;
+  /* Buttons move to a second row before count and remaining time collide. */
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-start;
   gap: 0.75rem;
   padding: 0.6rem 1.25rem;
   border-bottom: 1px solid var(--cs-border-strong);
-  min-height: 3rem;
+  /* Room for the two status lines, also when the result count replaces them. */
+  min-height: 4rem;
+}
+
+/* Along the bar's lower edge, takes no room. */
+.disk-search__collapsed-progress {
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  height: 3px;
+  background-color: var(--cs-accent-fg);
+  transition: width 0.15s ease;
+}
+
+/* While it is not known how much there is to read. */
+.disk-search__fill--open {
+  animation: disk-search-reading 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes disk-search-reading {
+  from {
+    opacity: 0.25;
+  }
+  to {
+    opacity: 0.8;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .disk-search__fill--open {
+    animation: none;
+    opacity: 0.5;
+  }
+}
+
+.disk-search__indexed-at {
+  color: var(--cs-text-muted);
+  font-size: 0.85rem;
 }
 
 /* Grows to fill the space left of the actions and truncates its own
    overflow — otherwise a long current-file path/name pushes the cancel
    button and "Suche einblenden" link around instead of staying put. */
 .disk-search__collapsed-text {
-  flex: 1;
+  flex: 1 1 19rem;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1039,6 +1107,7 @@
 
 .disk-search__collapsed-actions {
   display: flex;
+  margin-left: auto;
   align-items: center;
   gap: 0.6rem;
   flex-shrink: 0;
@@ -1088,6 +1157,14 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.6rem;
+}
+
+/* A label and its field go to the next line together. */
+.disk-search__field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  white-space: nowrap;
 }
 
 .disk-search__size-input {
@@ -1210,6 +1287,7 @@
 
 .transfer__hint {
   margin: 0;
+  padding: 0.75rem 0;
   color: var(--cs-text-dim);
   font-size: 0.82rem;
   line-height: 1.45;
@@ -1685,6 +1763,17 @@
 /* Settings → About */
 .about-row {
   align-items: center;
+  flex-wrap: wrap;
+}
+.about-row .settings-row__text {
+  flex: 1 1 18rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.about-row > .btn {
+  flex-shrink: 0;
+  margin-left: auto;
+  white-space: nowrap;
 }
 .about-row__logo {
   flex: none;
@@ -1797,8 +1886,17 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 16px;
-  max-width: 820px;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
   padding: 24px 32px;
+  overflow-y: auto;
+}
+/* The width limit sits on the content, so the scrollbar stays at the window's
+   edge; no shrinking, or a long report would be squeezed instead of scrolled. */
+.archive-tab > * {
+  flex-shrink: 0;
+  max-width: 756px;
 }
 .archive-tab__deep {
   display: flex;
@@ -1848,4 +1946,53 @@
 .archive-tab__list span {
   color: var(--cs-text-muted);
   word-break: break-all;
+}
+
+/* ---------- Folder tidy tab: same look as the archive check ---------- */
+.folders-tab__current {
+  color: var(--cs-accent);
+  font-style: normal;
+}
+.folders-tab__preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+}
+.folders-tab__example {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+.folders-tab__example code {
+  word-break: break-all;
+}
+.folders-tab__progress progress {
+  width: 100%;
+  accent-color: var(--cs-accent);
+}
+.folders-tab__log-section {
+  width: 100%;
+}
+.folders-tab__log {
+  max-height: 260px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  box-sizing: border-box;
+  overflow: auto;
+  border: 1px solid var(--cs-border);
+  border-radius: 8px;
+  font-family: monospace;
+  font-size: 0.8rem;
+  word-break: break-all;
+  user-select: text;
+}
+.folders-tab__log-error small {
+  display: block;
+  color: var(--cs-text-muted);
+}
+.folders-tab .archive-tab__report > .btn {
+  align-self: flex-start;
 }

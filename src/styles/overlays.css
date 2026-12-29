@@ -70,7 +70,15 @@
 }
 
 /* Floating quick-switch between the file browser and the live timeline.
-   Above the overlay (55), below the help drawer (85). */
+   Above the overlay (55), below the help drawer (85). The oval sits inside
+   the overlay, there below its dialogs (50), see below. */
+
+/* The oval starts out over the end of the year list, which can be scrolled
+   clear of it. */
+.browser-overlay:has(.peek--oval) .year-nav {
+  padding-bottom: 8.5rem;
+}
+
 .peek {
   position: fixed;
   z-index: 58;
@@ -81,6 +89,10 @@
   color: var(--cs-text);
   border: 1px solid var(--cs-border-strong);
   box-shadow: 0 6px 22px rgba(var(--cs-shadow-rgb), calc(0.55 * var(--cs-shadow-k)));
+}
+
+.browser-overlay .peek {
+  z-index: 45;
 }
 
 .peek--oval {

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { t } from "../../i18n";
 import type { ProjectSettings, SettingScope } from "../../types";
 import { usePrivacy } from "../../hooks/usePrivacyMode";
@@ -45,9 +45,12 @@ function initialCategory(): CategoryId {
 export default function SettingsTab({ settings, onChange, onScopeChange, onGoToDuplicates }: SettingsTabProps) {
   const [active, setActive] = useState<CategoryId>(initialCategory);
   const privacy = usePrivacy();
+  const contentRef = useRef<HTMLDivElement>(null);
 
   function select(id: string) {
     setActive(id as CategoryId);
+    // One scroll box for all categories: each starts at its heading.
+    if (contentRef.current) contentRef.current.scrollTop = 0;
     try {
       sessionStorage.setItem(CATEGORY_STORAGE_KEY, id);
     } catch {
@@ -79,7 +82,7 @@ export default function SettingsTab({ settings, onChange, onScopeChange, onGoToD
     <SettingsContext.Provider value={{ settings, onChange, onScopeChange }}>
       <div className="settings-tab">
         <SettingsSidebar categories={categories} active={shown} onSelect={select} />
-        <div className="settings-tab__content">
+        <div className="settings-tab__content" ref={contentRef}>
           {categories.map(({ id, label }) => (
             <div
               key={id}

@@ -5,8 +5,11 @@
 // app. Prebuilt binaries: https://github.com/bblanchon/pdfium-binaries
 //
 // Runs before `tauri dev`/`tauri build` and does nothing when the right
-// version is already there. The version must match the `pdfium_*` API
-// level of the `pdfium-render` crate (its `pdfium_latest` feature).
+// version is already there. The version may be newer than the `pdfium_*` API
+// level of the `pdfium-render` crate (its `pdfium_latest` feature, 7881 in
+// 0.9.4) as long as PDFium has only added functions since: compare the
+// archive's `include/` with the crate's `include/pdfium_<level>/`. Done for
+// 8244 — no function removed, no signature changed.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -14,7 +17,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const PDFIUM_RELEASE = "chromium/7881";
+const PDFIUM_RELEASE = "chromium/8244";
 
 // SHA-256 of each archive, as GitHub lists it for the release. A release's
 // assets can be replaced after the fact, so a mismatch aborts the build
@@ -22,12 +25,12 @@ const PDFIUM_RELEASE = "chromium/7881";
 // with PDFIUM_RELEASE (`gh api repos/bblanchon/pdfium-binaries/releases/tags/<tag>`
 // shows each asset's `digest`).
 const ASSETS = {
-  "linux-x64": ["pdfium-linux-x64.tgz", "lib/libpdfium.so", "1470e21b8b4a3b4ad7f85684e2da11d94f3b69a86d81dee11b9b6709d927ac1d"],
-  "linux-arm64": ["pdfium-linux-arm64.tgz", "lib/libpdfium.so", "ee7f7b7d5468958336a818c1cd580bdd20972846b7377b13f9a923d92d1d4674"],
-  "darwin-x64": ["pdfium-mac-x64.tgz", "lib/libpdfium.dylib", "6dedf83990e0e3d6b7c93c9e7589c5a126b0ae14b7464d76120cff7a26afb18b"],
-  "darwin-arm64": ["pdfium-mac-arm64.tgz", "lib/libpdfium.dylib", "52e94ca5aa8847934330daf3f8150c190682c5ca93831468794f8b90d4392e40"],
-  "win32-x64": ["pdfium-win-x64.tgz", "bin/pdfium.dll", "73cc0de638ac2095e7445bf56a38200a5b7c7ca0e9f4ba144598f2457377ac08"],
-  "win32-arm64": ["pdfium-win-arm64.tgz", "bin/pdfium.dll", "d3035d4d2cacac6ecd1a2ece197a3d702a1b2a58466276b9f870b8cb278a9d84"],
+  "linux-x64": ["pdfium-linux-x64.tgz", "lib/libpdfium.so", "ad5d71bf468039425f6022ddcb1e4e30059dba4f5b72c65a22cd1f9b4d9aff44"],
+  "linux-arm64": ["pdfium-linux-arm64.tgz", "lib/libpdfium.so", "b9337879acbcac2d0369d7ff4b8d55a8bb6a32bfa1a77736743bcb5c2c64bfda"],
+  "darwin-x64": ["pdfium-mac-x64.tgz", "lib/libpdfium.dylib", "82611dfa1f07fb0115910d42c44c6a160736a05fdfa335dff521f50d2844c071"],
+  "darwin-arm64": ["pdfium-mac-arm64.tgz", "lib/libpdfium.dylib", "507d694c4da611fd9209459644ec85742db0f134baed0fd547f349fa55b334e7"],
+  "win32-x64": ["pdfium-win-x64.tgz", "bin/pdfium.dll", "10b05c6add7e0cdc5d675321b794215356c3ec48bff410c673d62a83538b798b"],
+  "win32-arm64": ["pdfium-win-arm64.tgz", "bin/pdfium.dll", "37347f9f655fcf70ffcd2c90c1c09a929d6749c46fb6d371363f1aa82eca0a42"],
 };
 
 const platform = `${process.platform}-${process.arch}`;

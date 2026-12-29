@@ -8,7 +8,7 @@ use std::path::Path;
 
 pub const LEGACY_IDENTIFIER: &str = "com.felixheck.lifestream";
 /// Must match `identifier` in tauri.conf.json.
-const IDENTIFIER: &str = "com.felixheck.cronostream";
+pub const IDENTIFIER: &str = "com.felixheck.cronostream";
 
 /// Runs before Tauri starts: the webview opens its storage folder as it is
 /// created, and a folder renamed after that would go unnoticed until the
@@ -20,7 +20,9 @@ pub fn adopt_app_folders() {
     for base in bases.into_iter().flatten() {
         adopt(&base.join(LEGACY_IDENTIFIER), &base.join(IDENTIFIER));
     }
-    if let Some(cache) = dirs::cache_dir() {
+    // Not on Windows, where `%LOCALAPPDATA%\lifestream` is LifeStream's
+    // program folder (see `app_cache`).
+    if let (false, Some(cache)) = (cfg!(windows), dirs::cache_dir()) {
         adopt(&cache.join("lifestream"), &cache.join("cronostream"));
     }
     if let Some(config) = dirs::config_dir() {

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { t } from "./i18n";
 
 interface ToastAction {
@@ -76,7 +76,15 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                     {toast.secondaryAction.label}
                   </button>
                 )}
-                <button className="toast__action" onClick={toast.action.onClick}>
+                {/* Acting on a toast answers it, so it goes: "never again"
+                    left standing looked as if the click had done nothing. */}
+                <button
+                  className="toast__action"
+                  onClick={() => {
+                    toast.action?.onClick();
+                    dismiss(toast.id);
+                  }}
+                >
                   {toast.action.label}
                 </button>
                 {/* Only toasts carrying an action get a close button: those
@@ -110,4 +118,20 @@ export function useToast(): ShowToast {
     throw new Error("useToast must be used within a ToastProvider");
   }
   return ctx;
+}
+
+/// `useToast` for hints that explain the calling view: whatever it showed
+/// goes away together with it, instead of covering the next view's buttons.
+export function useViewToast(): ShowToast {
+  const showToast = useToast();
+  const shown = useRef<(() => void)[]>([]);
+  useEffect(() => () => shown.current.splice(0).forEach((dismiss) => dismiss()), []);
+  return useCallback<ShowToast>(
+    (message, options) => {
+      const dismiss = showToast(message, options);
+      shown.current.push(dismiss);
+      return dismiss;
+    },
+    [showToast],
+  );
 }

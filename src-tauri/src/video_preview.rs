@@ -15,7 +15,7 @@ const FRAME_TIMEOUT: Duration = Duration::from_secs(60);
 /// add," same as any other unsupported format).
 fn get_duration_seconds(path: &Path) -> Result<f64, String> {
     let mut command = crate::ffmpeg_tool::command("ffprobe");
-    command.args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"]).arg(path);
+    command.args(crate::ffmpeg_tool::LOCAL_FILES_ONLY).args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"]).arg(path);
     let output = crate::ffmpeg_tool::output_with_timeout(&mut command, PROBE_TIMEOUT)
         .map_err(|e| crate::trf!("ffprobe ist fehlgeschlagen: {e}", e = e))?;
 
@@ -64,6 +64,7 @@ pub fn extract_frame(source: &Path, frame_percent: f64, dest: &Path) -> Result<(
         .arg("-y")
         .arg("-ss")
         .arg(format!("{timestamp:.3}"))
+        .args(crate::ffmpeg_tool::LOCAL_FILES_ONLY)
         .arg("-i")
         .arg(source)
         .args(["-frames:v", "1", "-q:v", "3", "-vf", "scale=640:-1"])

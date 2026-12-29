@@ -38,6 +38,7 @@ mod tests {
     use crate::app_settings;
     
     use crate::settings;
+    use crate::timeline_commands;
     
     
     
@@ -173,14 +174,14 @@ mod tests {
         action_log::record(&conn, ActionType::Remove, &[LogEntry::presence("a", "a.png")]).unwrap();
         let entry = only_entry(&conn);
 
-        let unused = PreparedRestores::prepare(&project_path, restore_jobs(&conn, &[entry]).unwrap());
+        let unused = PreparedRestores::prepare(&project_path, restore_jobs(&conn, &project_path, &[entry]).unwrap());
         let unused_files: Vec<_> = unused.0.values().flat_map(|item| item.stored_files()).collect();
         assert_eq!(unused_files.len(), 2, "copy and thumbnail");
         assert!(unused_files.iter().all(|f| f.is_file()));
         unused.discard_unused();
         assert!(unused_files.iter().all(|f| !f.exists()), "an unused preparation leaves nothing behind");
 
-        let mut prepared = PreparedRestores::prepare(&project_path, restore_jobs(&conn, &[entry]).unwrap());
+        let mut prepared = PreparedRestores::prepare(&project_path, restore_jobs(&conn, &project_path, &[entry]).unwrap());
         let prepared_copy = prepared.0["a"].stored_files()[0].clone();
         let outcome = undo_entries(&conn, &project_path, &[entry], None, false, &mut prepared).unwrap();
         assert!(matches!(outcome, UndoOutcome::Done { undone: 1 }), "{outcome:?}");
@@ -188,6 +189,42 @@ mod tests {
         let stored_path: String = conn.query_row("SELECT stored_path FROM items WHERE id = 'a'", [], |row| row.get(0)).unwrap();
         assert_eq!(Path::new(&stored_path), prepared_copy);
         assert!(is_live(&conn, "a"));
+    }
+
+    /// With a folder scheme the prepared copy gets the path the deleted one
+    /// had. It must not be taken for that old copy and cleaned up as unused.
+    #[test]
+    fn a_prepared_restore_at_the_old_path_survives_the_undo() {
+        let conn = test_conn();
+        let project_path = fresh_scratch_dir("project");
+        let source = fresh_scratch_dir("source").join("a.png");
+        write_test_png(&source);
+        crate::folder_layout::save_default(&conn).unwrap();
+        let place = |own: Option<&str>| {
+            crate::folder_layout::Layout::load(&conn, &project_path)
+                .unwrap()
+                .place("image", "2019-04-05T08:00:00+00:00", "a.png", "id", own)
+                .unwrap()
+        };
+        let old_path = place(None);
+        conn.execute(
+            "INSERT INTO items (id, original_filename, stored_path, file_type,
+                                resolved_timestamp, timestamp_source, added_at, source_path, removed_at)
+             VALUES ('a', 'a.png', ?2, 'image', '2019-04-05T08:00:00+00:00', 'exif',
+                     '2024-01-01T00:00:00+00:00', ?1, '2024-02-01T00:00:00+00:00')",
+            params![source.to_string_lossy(), old_path.to_string_lossy()],
+        )
+        .unwrap();
+        action_log::record(&conn, ActionType::Remove, &[LogEntry::presence("a", "a.png")]).unwrap();
+        let entry = only_entry(&conn);
+
+        let mut prepared = PreparedRestores::prepare(&project_path, restore_jobs(&conn, &project_path, &[entry]).unwrap());
+        assert_eq!(prepared.0["a"].stored_files()[0], old_path, "the case this test is about");
+        undo_entries(&conn, &project_path, &[entry], None, false, &mut prepared).unwrap();
+        prepared.discard_unused();
+
+        assert!(is_live(&conn, "a"));
+        assert!(old_path.is_file(), "the restored file is still there");
     }
 
     /// Neither the in-project copy nor the original source file exists
@@ -228,6 +265,81 @@ mod tests {
             .query_row("SELECT display_name FROM items WHERE id = 'a'", [], |row| row.get(0))
             .unwrap();
         assert_eq!(name.as_deref(), Some("Alt"));
+    }
+
+    fn undo_last(conn: &Connection, project: &std::path::Path) -> UndoOutcome {
+        undo_entries(conn, project, &[only_entry(conn)], None, false, &mut PreparedRestores::default()).unwrap()
+    }
+
+    fn note(conn: &Connection) -> Option<String> {
+        conn.query_row("SELECT text FROM notes WHERE item_id = 'a'", [], |row| row.get(0)).ok()
+    }
+
+    #[test]
+    fn a_note_and_a_rotation_can_be_taken_back() {
+        let conn = test_conn();
+        insert_item(&conn, "a", "a.jpg", None);
+        let added = timeline_commands::append_note_term(&conn, "a", "Oma").unwrap().unwrap();
+        action_log::record_steps(&conn, ActionType::NoteChange, &[added]).unwrap();
+        assert!(timeline_commands::append_note_term(&conn, "a", "Oma").unwrap().is_none());
+        assert_eq!(note(&conn).as_deref(), Some("Oma"));
+        assert!(matches!(undo_last(&conn, &unused_project_path()), UndoOutcome::Done { undone: 1 }));
+        assert_eq!(note(&conn), None);
+
+        let ids = ["a".to_string()];
+        assert_eq!(timeline_commands::turn_items(&conn, &ids, -90).unwrap(), [270]);
+        assert_eq!(timeline_commands::turn_items(&conn, &ids, -90).unwrap(), [180]);
+        assert!(matches!(undo_last(&conn, &unused_project_path()), UndoOutcome::Done { undone: 1 }));
+        let rotation: i32 = conn.query_row("SELECT rotation FROM items", [], |row| row.get(0)).unwrap();
+        assert_eq!(rotation, 0, "both turns were one entry");
+    }
+
+    /// Hidden from search and lists, but not from the Protokoll: the change
+    /// is listed, what the private file says is not.
+    #[test]
+    fn the_protokoll_withholds_what_private_files_say() {
+        let conn = test_conn();
+        let entry = |id: &str| LogEntry {
+            item_id: Some(id.into()),
+            label: id.into(),
+            before_value: Some("alt".into()),
+            after_value: Some("neu".into()),
+            before_source: None,
+        };
+        let hidden = std::collections::HashSet::from(["a".to_string()]);
+        for (action_type, withheld) in [(ActionType::NoteChange, true), (ActionType::DiaryEdit, true), (ActionType::Rename, false)] {
+            let action = action_log::record(&conn, action_type, &[entry("a"), entry("b")]).unwrap();
+            let mut rows = log_list::load_entry_rows(&conn, action, action_type.as_str(), None).unwrap();
+            log_list::withhold_texts(action_type.as_str(), &mut rows, Some(&hidden));
+            assert_eq!(rows[0].before_value.is_none() && rows[0].after_value.is_none(), withheld, "{action_type:?}");
+            assert!(rows[1].before_value.is_some());
+        }
+    }
+
+    #[test]
+    fn a_diary_text_can_be_taken_back_in_database_and_file() {
+        let project = std::env::temp_dir().join(format!("cronostream-diary-undo-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&project).unwrap();
+        let conn = test_conn();
+        insert_item(&conn, "a", "Alt", None);
+        conn.execute("UPDATE items SET file_type = 'diary', extracted_text = 'Alt'", []).unwrap();
+        assert!(crate::diary::put_text(&conn, &project, "a", "Neu\nZeile zwei").unwrap());
+        let change = LogEntry {
+            item_id: Some("a".into()),
+            label: "Neu".into(),
+            before_value: Some("Alt".into()),
+            after_value: Some("Neu\nZeile zwei".into()),
+            before_source: None,
+        };
+        action_log::record_steps(&conn, ActionType::DiaryEdit, &[change]).unwrap();
+
+        assert!(matches!(undo_last(&conn, &project), UndoOutcome::Done { undone: 1 }));
+        let row: (String, String) =
+            conn.query_row("SELECT original_filename, extracted_text FROM items", [], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+        assert_eq!(row, ("Alt".to_string(), "Alt".to_string()));
+        assert_eq!(std::fs::read_to_string(crate::diary::entry_dir(&project, "a").join("entry.txt")).unwrap(), "Alt");
+        assert!(!crate::diary::put_text(&conn, &project, "gibt es nicht", "x").unwrap());
+        std::fs::remove_dir_all(&project).ok();
     }
 
     #[test]

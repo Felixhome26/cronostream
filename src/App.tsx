@@ -10,6 +10,7 @@ import { quoted, t, useLanguage } from "./i18n";
 import { ToastProvider } from "./ToastContext";
 import { ProgressProvider } from "./ProgressContext";
 import { ConfirmProvider } from "./ConfirmContext";
+import { UnsavedWorkGuard } from "./UnsavedWork";
 import { BusyIndicator } from "./busy";
 import TextContextMenu from "./components/TextContextMenu";
 import UpdateNotifier from "./components/UpdateNotifier";
@@ -112,6 +113,7 @@ function App() {
           {showUninstall && <UninstallDialog onClose={() => setShowUninstall(false)} />}
           <BusyIndicator />
           <UpdateNotifier />
+          <UnsavedWorkGuard />
           <TextContextMenu />
           </ConfirmProvider>
         </ProgressProvider>

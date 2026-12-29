@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "../../busy";
 import { t, tn } from "../../i18n";
 import { useFileDragOut } from "../../hooks/useFileDragOut";
-import { useToast } from "../../ToastContext";
+import { useToast, useViewToast } from "../../ToastContext";
 import RevealInFolderItems from "./RevealInFolderItems";
 import SendToProjectItems from "./SendToProjectItems";
 import StreamDateItem from "./StreamDateItem";
@@ -110,6 +110,7 @@ export default function SingleImageView({
   const [reviewOpen, setReviewOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const showToast = useToast();
+  const showHint = useViewToast();
   const [stageMenu, setStageMenu] = useState<{ x: number; y: number } | null>(null);
   const dragOut = useFileDragOut(images[index]?.path, {
     emoji: "🖼️",
@@ -320,7 +321,7 @@ export default function SingleImageView({
     keysHintShown.current = true;
     keysHintShownThisSession = true;
     if (localStorage.getItem(KEYS_HINT_DISMISSED_KEY) === KEYS_HINT_VERSION) return;
-    showToast(t("browser.singleView.keysHint"), {
+    showHint(t("browser.singleView.keysHint"), {
       durationMs: 8000,
       action: {
         label: t("browser.dontShowAgain"),

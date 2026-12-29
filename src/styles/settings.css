@@ -114,6 +114,10 @@
   margin: 0 0 1.25rem;
 }
 
+.prefs-group > .prefs-group {
+  margin-top: 1.25rem;
+}
+
 .prefs-group__title {
   margin: 0 0 0.4rem 0.15rem;
   font-size: 0.74rem;
@@ -157,11 +161,13 @@
 .prefs-row__main {
   display: flex;
   align-items: center;
-  gap: 1rem;
+  /* A wide control goes below its label instead of squeezing it. */
+  flex-wrap: wrap;
+  gap: 0.6rem 1rem;
 }
 
 .prefs-row__text {
-  flex: 1;
+  flex: 1 1 11rem;
   min-width: 0;
   display: flex;
   flex-direction: column;

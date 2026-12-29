@@ -35,11 +35,58 @@ mod platform {
     use std::path::Path;
 
     use image::{Rgb, RgbImage};
-    use windows::core::{GUID, HSTRING};
+    use windows::core::{s, w, Interface, GUID, HRESULT, HSTRING, PCWSTR};
     use windows::Win32::Media::MediaFoundation::*;
     use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PROPVARIANT};
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
     use windows::Win32::System::Variant::VT_I8;
+
+    type Raw = *mut core::ffi::c_void;
+
+    /// Media Foundation, looked up when the first thumbnail is made. The "N"
+    /// editions of Windows sold in Europe come without it, and an app that
+    /// names it among the libraries it needs does not even start there.
+    struct Api {
+        startup: unsafe extern "system" fn(u32, u32) -> HRESULT,
+        shutdown: unsafe extern "system" fn() -> HRESULT,
+        create_attributes: unsafe extern "system" fn(*mut Raw, u32) -> HRESULT,
+        create_media_type: unsafe extern "system" fn(*mut Raw) -> HRESULT,
+        create_reader: unsafe extern "system" fn(PCWSTR, Raw, *mut Raw) -> HRESULT,
+    }
+
+    impl Api {
+        fn get() -> Result<&'static Self, String> {
+            static API: std::sync::OnceLock<Option<Api>> = std::sync::OnceLock::new();
+            API.get_or_init(|| unsafe { Self::load() })
+                .as_ref()
+                .ok_or_else(|| crate::i18n::tr("Dieser Windows-Ausgabe fehlt das „Media Feature Pack“ von Microsoft.").to_string())
+        }
+
+        /// The signatures are those of mfapi.h and mfreadwrite.h.
+        unsafe fn load() -> Option<Self> {
+            let platform = LoadLibraryExW(w!("mfplat.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+            let reader = LoadLibraryExW(w!("mfreadwrite.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+            type Function = unsafe extern "system" fn() -> isize;
+            use std::mem::transmute;
+            Some(Self {
+                startup: transmute::<Function, _>(GetProcAddress(platform, s!("MFStartup"))?),
+                shutdown: transmute::<Function, _>(GetProcAddress(platform, s!("MFShutdown"))?),
+                create_attributes: transmute::<Function, _>(GetProcAddress(platform, s!("MFCreateAttributes"))?),
+                create_media_type: transmute::<Function, _>(GetProcAddress(platform, s!("MFCreateMediaType"))?),
+                create_reader: transmute::<Function, _>(GetProcAddress(reader, s!("MFCreateSourceReaderFromURL"))?),
+            })
+        }
+    }
+
+    /// Takes over the object a function has written to `slot`.
+    unsafe fn created<T: Interface>(result: HRESULT, slot: Raw) -> Result<T, String> {
+        result.ok().map_err(mf_error)?;
+        if slot.is_null() {
+            return Err("Media Foundation: null".to_string());
+        }
+        Ok(T::from_raw(slot))
+    }
 
     const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 
@@ -48,17 +95,18 @@ mod platform {
     }
 
     pub fn grab_frame(source: &Path, percent: f64) -> Result<RgbImage, String> {
+        let api = Api::get()?;
         unsafe {
             // Thumbnails run on worker threads; each one sets COM and Media
             // Foundation up for itself and tears it down again.
             let com = CoInitializeEx(None, COINIT_MULTITHREADED);
-            let started = MFStartup(MF_VERSION, MFSTARTUP_LITE);
+            let started = (api.startup)(MF_VERSION, MFSTARTUP_LITE).ok();
             let result = match &started {
-                Ok(()) => read_frame(source, percent),
+                Ok(()) => read_frame(api, source, percent),
                 Err(error) => Err(mf_error(error.clone())),
             };
             if started.is_ok() {
-                let _ = MFShutdown();
+                let _ = (api.shutdown)();
             }
             if com.is_ok() {
                 CoUninitialize();
@@ -67,18 +115,21 @@ mod platform {
         }
     }
 
-    unsafe fn read_frame(source: &Path, percent: f64) -> Result<RgbImage, String> {
-        let mut attributes: Option<IMFAttributes> = None;
-        MFCreateAttributes(&mut attributes, 1).map_err(mf_error)?;
-        let attributes = attributes.ok_or(crate::i18n::tr("Media Foundation: keine Attribute"))?;
+    unsafe fn read_frame(api: &Api, source: &Path, percent: f64) -> Result<RgbImage, String> {
+        let mut slot: Raw = std::ptr::null_mut();
+        let attributes: IMFAttributes = created((api.create_attributes)(&mut slot, 1), slot)?;
         // Lets the reader convert whatever the decoder outputs to RGB32.
         attributes.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1).map_err(mf_error)?;
 
-        let reader = MFCreateSourceReaderFromURL(&HSTRING::from(source.as_os_str()), &attributes).map_err(mf_error)?;
+        let url = HSTRING::from(source.as_os_str());
+        let mut slot: Raw = std::ptr::null_mut();
+        let reader: IMFSourceReader =
+            created((api.create_reader)(PCWSTR(url.as_ptr()), attributes.as_raw(), &mut slot), slot)?;
         reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false).map_err(mf_error)?;
         reader.SetStreamSelection(VIDEO, true).map_err(mf_error)?;
 
-        let wanted = MFCreateMediaType().map_err(mf_error)?;
+        let mut slot: Raw = std::ptr::null_mut();
+        let wanted: IMFMediaType = created((api.create_media_type)(&mut slot), slot)?;
         wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(mf_error)?;
         wanted.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32).map_err(mf_error)?;
         reader.SetCurrentMediaType(VIDEO, None, &wanted).map_err(mf_error)?;
@@ -117,7 +168,17 @@ mod platform {
                 .ReadSample(VIDEO, 0, None, Some(&mut flags as *mut u32), None, Some(&mut sample as *mut Option<IMFSample>))
                 .map_err(mf_error)?;
             if let Some(sample) = sample {
-                return to_image(&sample, width, height, stride);
+                let image = to_image(&sample, width, height, stride)?;
+                // The size as stored, to notice if the frame has already
+                // been turned on the way here.
+                let stored = reader.GetNativeMediaType(VIDEO, 0).and_then(|t| t.GetUINT64(&MF_MT_FRAME_SIZE)).unwrap_or(size);
+                let lying = |size: u64| (size >> 32) >= (size & 0xFFFF_FFFF);
+                return Ok(match crate::video_rotation::clockwise(source) {
+                    90 if lying(stored) == lying(size) => image::imageops::rotate90(&image),
+                    270 if lying(stored) == lying(size) => image::imageops::rotate270(&image),
+                    180 => image::imageops::rotate180(&image),
+                    _ => image,
+                });
             }
             if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
                 break;

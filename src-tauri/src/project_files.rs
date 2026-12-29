@@ -37,12 +37,52 @@ fn owned_location(project_root: &Path, path: &Path) -> Option<PathBuf> {
         .then_some(location)
 }
 
+/// Whether `path` is a file of this project's own folders.
+pub fn is_owned(project_root: &Path, path: &Path) -> bool {
+    owned_location(project_root, path).is_some()
+}
+
 fn refuse(project_root: &Path, path: &Path) {
     eprintln!(
         "Löschen verweigert: {} liegt nicht im Projektordner {}",
         path.display(),
         project_root.display()
     );
+}
+
+/// Whether deleting `path` can work, asked before its row goes: a file that
+/// another program holds open (Windows) or in a write-protected folder keeps
+/// its row, so it stays listed in the trash instead of being reported as
+/// deleted. A path that is gone or not the project's own is no obstacle.
+pub fn can_remove(project_root: &Path, path: &Path) -> bool {
+    if path.symlink_metadata().is_err() {
+        return true;
+    }
+    owned_location(project_root, path).is_none_or(|location| deletable(&location))
+}
+
+#[cfg(unix)]
+fn deletable(location: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Some(parent) = location.parent() else { return false };
+    let Ok(parent) = std::ffi::CString::new(parent.as_os_str().as_bytes()) else { return false };
+    // Safety: a valid, NUL-terminated string that outlives the call.
+    unsafe { libc::access(parent.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
+}
+
+/// Opening with the right to delete fails exactly when deleting would.
+#[cfg(windows)]
+fn deletable(location: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    const DELETE: u32 = 0x0001_0000;
+    const FILE_SHARE_ALL: u32 = 0x7;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    std::fs::OpenOptions::new()
+        .access_mode(DELETE)
+        .share_mode(FILE_SHARE_ALL)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(location)
+        .is_ok()
 }
 
 /// Deletes one file of the project. A path outside the project's own
@@ -52,7 +92,11 @@ pub fn remove_file(project_root: &Path, path: &Path) -> bool {
         return false;
     }
     match owned_location(project_root, path) {
-        Some(location) => std::fs::remove_file(location).is_ok(),
+        // Windows refuses to delete a file marked read-only.
+        Some(location) => {
+            std::fs::remove_file(&location).is_ok()
+                || (crate::safe_io::make_writable(&location).is_ok() && std::fs::remove_file(&location).is_ok())
+        }
         None => {
             refuse(project_root, path);
             false
@@ -181,6 +225,25 @@ mod tests {
         assert!(other_original.exists());
         assert!(other_thumb.exists());
         assert!(other_diary.join("entry.txt").exists());
+    }
+
+    /// A folder without write access stands in for a file held open by
+    /// another program on Windows.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_go_is_recognised_beforehand() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = Scratch::new();
+        let (project, original, thumb, _) = scratch.project("P");
+        let folder = original.parent().unwrap();
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
+
+        assert!(!can_remove(&project, &original));
+        assert!(can_remove(&project, &thumb));
+        assert!(can_remove(&project, &project.join("originals/2024/01/weg.jpg")), "already gone");
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(can_remove(&project, &original));
+        assert!(original.exists(), "asking deletes nothing");
     }
 
     #[test]

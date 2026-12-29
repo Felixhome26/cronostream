@@ -173,6 +173,16 @@ export default function PendingDrops({ onImported, onToast, onCheckWithAi, onMan
   // lets the user glance at both before discarding them individually or
   // all at once.
   const [duplicates, setDuplicates] = useState<Record<string, DuplicateMatch>>({});
+  // The ones among them to add all the same.
+  const [wanted, setWanted] = useState<Set<string>>(new Set());
+  function setWantedPath(path: string, add: boolean) {
+    setWanted((prev) => {
+      const next = new Set(prev);
+      if (add) next.add(path);
+      else next.delete(path);
+      return next;
+    });
+  }
   const duplicateCheckId = useRef(0);
   const [mediaServer, setMediaServer] = useState<MediaServerInfo | null>(null);
   // Accumulates across every "Hinzufügen" click while the panel stays
@@ -188,6 +198,7 @@ export default function PendingDrops({ onImported, onToast, onCheckWithAi, onMan
 
   useEffect(() => {
     if (open) insertedThisOpen.current = 0;
+    setWanted(new Set());
   }, [open]);
 
   // Re-checked whenever the open panel's contents change (a discard or an
@@ -421,8 +432,8 @@ export default function PendingDrops({ onImported, onToast, onCheckWithAi, onMan
 
   // One spinner for the whole import, including the reloads after it —
   // see `runBusy`.
-  function addAll() {
-    return runBusy(addAllNow);
+  function addAll(ready: PendingDropInfo[]) {
+    return runBusy(() => addAllNow(ready));
   }
 
   /// Waiting web addresses become link entries, dated to when they were
@@ -453,8 +464,9 @@ export default function PendingDrops({ onImported, onToast, onCheckWithAi, onMan
     return { saved: done.length, error };
   }
 
-  async function addAllNow() {
-    const ready = drops.filter((d) => d.can_add && d.exists);
+  /// `ready` is exactly what the button counted: a file that looks like a
+  /// duplicate is only in it once its own box is ticked.
+  async function addAllNow(ready: PendingDropInfo[]) {
     const links = ready.filter((d) => d.link);
     const paths = ready.filter((d) => !d.link).map((d) => d.path);
     if (links.length > 0) {
@@ -563,7 +575,7 @@ export default function PendingDrops({ onImported, onToast, onCheckWithAi, onMan
     );
   }
 
-  const addableCount = drops.filter((d) => d.can_add && d.exists && !duplicates[d.path]).length;
+  const addable = drops.filter((d) => d.can_add && d.exists && (!duplicates[d.path] || wanted.has(d.path)));
   const hasDuplicates = Object.keys(duplicates).length > 0;
 
   async function discardAllDuplicates() {
@@ -719,6 +731,17 @@ export default function PendingDrops({ onImported, onToast, onCheckWithAi, onMan
                         </button>
                       </div>
                       <div className="pending-tile__note">{t("pending.duplicateNote")}</div>
+                      {drop.exists && drop.can_add && (
+                        <label className="pending-tile__keep">
+                          <input
+                            type="checkbox"
+                            checked={wanted.has(drop.path)}
+                            disabled={busy}
+                            onChange={(ev) => setWantedPath(drop.path, ev.target.checked)}
+                          />
+                          <span>{t("pending.addDuplicateAnyway")}</span>
+                        </label>
+                      )}
                     </div>
                   );
                 }
@@ -796,10 +819,10 @@ export default function PendingDrops({ onImported, onToast, onCheckWithAi, onMan
               )}
               <button
                 className="btn btn--primary"
-                onClick={() => void addAll()}
-                disabled={busy || addableCount === 0}
+                onClick={() => void addAll(addable)}
+                disabled={busy || addable.length === 0}
               >
-                {busy ? t("pending.adding") : `${t("pending.add")} (${addableCount})`}
+                {busy ? t("pending.adding") : `${t("pending.add")} (${addable.length})`}
               </button>
             </div>
           </div>

@@ -13,9 +13,11 @@ const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 /// name, so with CronoStream already running (the drop box, say) the app
 /// under test would hand its start over to that one and quit.
 /// Its output (and the app's, plenty of GTK/portal noise) goes to `log`.
+/// Checks running side by side need a `port` of their own; the driver behind
+/// it takes `port + 1000`.
 export async function startDriver({ port = 4444, env = {}, log }) {
   const tauriDriver = join(homedir(), ".cargo", "bin", "tauri-driver");
-  const driver = spawn("dbus-run-session", ["--", tauriDriver, "--port", String(port)], {
+  const driver = spawn("dbus-run-session", ["--", tauriDriver, "--port", String(port), "--native-port", String(port + 1000)], {
     env: { ...process.env, ...env },
     stdio: ["ignore", openSync(log, "a"), openSync(log, "a")],
     // Own process group, so `stop` takes down tauri-driver, WebKitWebDriver

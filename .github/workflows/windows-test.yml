@@ -1,0 +1,133 @@
+# Compiles CronoStream on a real Windows machine and runs the Rust unit tests
+# (`cargo test --lib`) there. Builds no installer; that is windows-build.yml.
+#
+# Only started by hand (Actions → "Test on Windows" → Run workflow), because
+# every run costs Actions minutes on the private repository.
+#
+# Where to look: the run's summary page lists compiler errors and failed tests
+# with their messages; the full output is in the two steps "Compile" and "Run
+# tests" and in the small artifact "windows-test-log".
+name: Test on Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A second start replaces a run still going instead of paying for both.
+concurrency:
+  group: windows-test
+  cancel-in-progress: true
+
+env:
+  TARGET: x86_64-pc-windows-msvc
+  CARGO_TERM_COLOR: never
+  # No debug info: smaller cache, faster linking. Panics still name file and line.
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  rust:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      # The dialogs need version 6 of Windows' common controls, which a program
+      # asks for in its manifest. tauri-build gives that manifest to the app
+      # only, not to the test program, which would then not even start
+      # (STATUS_ENTRYPOINT_NOT_FOUND). Tauri does the same for its own tests.
+      # With `--target` below, this reaches neither build scripts nor macros.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -Clink-arg=/MANIFEST:EMBED -Clink-arg=/MANIFESTINPUT:${{ github.workspace }}\.github\workflows\windows-test.manifest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # Kept after a failed run too: otherwise the run after a compiler error
+      # would pay for all dependencies again.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          cache-on-failure: true
+
+      # A time zone with summer time: in GitHub's UTC a mix-up of local time
+      # and UTC would go unnoticed. Media Foundation is deliberately not
+      # installed: the app must start without it (native_thumb.rs), as on the
+      # "N" editions of Windows.
+      - name: Set the time zone
+        shell: pwsh
+        run: tzutil /s "Romance Standard Time"
+
+      # tauri-build refuses to compile without the bundled files. System32
+      # first on PATH for this step only, as in windows-build.yml. `npm ci`
+      # and the frontend are not needed: a debug build does not embed them.
+      - name: Fetch PDFium and ffmpeg
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\Windows\System32;$env:PATH"
+          node scripts/fetch-pdfium.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/fetch-ffmpeg.mjs
+          exit $LASTEXITCODE
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FFMPEG_REPOSITORY: ${{ github.repository }}
+
+      # GitHub's `bash` stops with cargo's exit code despite the pipe (pipefail).
+      - name: Compile
+        shell: bash
+        working-directory: src-tauri
+        run: cargo test --lib --no-run --target "$TARGET" 2>&1 | tee "$RUNNER_TEMP/compile.log"
+
+      # A limit of its own, so that a test that hangs still leaves a summary.
+      - name: Run tests
+        shell: bash
+        working-directory: src-tauri
+        timeout-minutes: 8
+        run: cargo test --lib --no-fail-fast --target "$TARGET" 2>&1 | tee "$RUNNER_TEMP/tests.log"
+
+      - name: Summary
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          touch compile.log tests.log
+          block() { echo; echo '```text'; head -c 200000; cat > /dev/null; echo; echo '```'; }
+          {
+            if grep -qE '^error' compile.log; then
+              echo "## Übersetzungsfehler"
+              # Each message from its first line to the empty line after it.
+              awk '/^error/ { on = 1 } on { print } /^$/ { on = 0 }' compile.log | block
+            elif [ ! -s tests.log ]; then
+              echo "## Keine Tests gelaufen"
+              echo "Ein Schritt davor ist gescheitert, siehe Protokoll."
+            elif grep -q '^test result:' tests.log; then
+              echo "## Testergebnis"
+              grep '^test result:' tests.log | block
+              if grep -qE '^test .* FAILED$' tests.log; then
+                echo "### Gescheiterte Tests"
+                grep -E '^test .* FAILED$' tests.log | sort | block
+                echo "### Meldungen"
+                awk '/^failures:$/ { on = 1 } on' tests.log | block
+              fi
+            else
+              echo "## Testprogramm nicht gestartet, abgestürzt oder hängen geblieben"
+              tail -n 40 tests.log | block
+            fi
+            echo
+            echo "Compiler-Warnungen: $(grep -cE '^warning: ' compile.log || true)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Text only, a few hundred KB; artifacts count against the storage quota.
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-test-log
+          path: |
+            ${{ runner.temp }}/compile.log
+            ${{ runner.temp }}/tests.log
+          retention-days: 3
+          if-no-files-found: ignore

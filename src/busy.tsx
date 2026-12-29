@@ -27,8 +27,9 @@ const IGNORED_COMMANDS = new Set([
   "fill_text_document_previews",
   // The date inside a file, read in the background where its choice is shown.
   "get_media_dates",
-  // Verwalten → Archiv prüfen / Duplikate: own progress display.
+  // Verwalten → Archiv prüfen / Ordner aufräumen / Duplikate: own progress display.
   "check_archive",
+  "tidy_folders",
   "regenerate_thumbnails",
   "scan_similar_images",
   "build_cluster_trees",
@@ -43,6 +44,9 @@ const IGNORED_COMMANDS = new Set([
   "capture_stop",
   "capture_close",
   "open_path_checked",
+  // Sit in the save dialog.
+  "save_path_list",
+  "export_ai_metadata",
 ]);
 
 let pending = 0;

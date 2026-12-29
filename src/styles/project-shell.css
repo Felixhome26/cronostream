@@ -16,8 +16,7 @@
   background-attachment: fixed, fixed;
 }
 
-/* Leading/trailing zones, each taking equal flex space. The status line
-   sits in the leading zone next to the stream name. */
+/* The status line sits in the leading zone next to the stream name. */
 .project-shell__topbar {
   position: relative;
   display: flex;
@@ -39,8 +38,10 @@
   min-width: 0;
 }
 
+/* The buttons always get their full width and the text beside them what is
+   left. Sharing the row equally let the buttons slide over the text. */
 .project-shell__topbar-trailing {
-  justify-content: flex-end;
+  flex: 0 0 auto;
 }
 
 /* Visually separates logical groups within a zone (e.g. workflow-entry
@@ -59,9 +60,9 @@
 /* Project name: sits left, next to the back button, and shrinks with an
    ellipsis before it can crowd the centred status line. */
 .project-shell__title {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: min(30vw, 24rem);
+  /* Never shortened while the counts beside it still have room to give. */
+  flex: 0 0 auto;
+  max-width: min(22vw, 24rem);
   font-weight: 700;
   letter-spacing: 0.01em;
   text-shadow: var(--cs-text-shadow);
@@ -86,6 +87,7 @@
 }
 
 .icon-btn {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;

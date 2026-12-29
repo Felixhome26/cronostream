@@ -1,4 +1,5 @@
-import { currentLanguage, type Language } from "../i18n";
+import { currentLanguage, tf, type Language } from "../i18n";
+import { isRealDate } from "./dateFields";
 
 // How a stored timestamp is written wherever the app shows one — the
 // timestamp over the detail view, timeline tile labels, search hits, the
@@ -55,6 +56,16 @@ export function formatDateTime(
   return `${formatDate(iso, language)} - ${formatTime(d, language)}`;
 }
 
+/// "heute, 18:20 Uhr", "gestern, 18:20 Uhr", before that the usual date and
+/// time. For moments whose distance from now is what matters.
+export function formatRecentDateTime(ms: number, now: Date = new Date()): string {
+  const d = new Date(ms);
+  const daysAgo = (days: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - days).toDateString();
+  if (d.toDateString() === daysAgo(0)) return tf("time.today", { time: formatTime(d) });
+  if (d.toDateString() === daysAgo(1)) return tf("time.yesterday", { time: formatTime(d) });
+  return formatDateTime(ms) ?? "";
+}
+
 // <input type="datetime-local"> wants "YYYY-MM-DDTHH:mm" in LOCAL time, with
 // no timezone suffix — build/parse it by hand rather than slicing the ISO
 // string (which is UTC and would silently shift the displayed time).
@@ -66,7 +77,8 @@ export function toDatetimeLocalValue(iso: string): string {
 
 export function fromDatetimeLocalValue(value: string): string | null {
   const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return null;
+  // Some engines read 31 February as 3 March instead of refusing it.
+  if (Number.isNaN(d.getTime()) || !isRealDate(value)) return null;
   return d.toISOString();
 }
 

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
+import ProgressStatus from "./components/ProgressStatus";
 
 interface ProgressEventPayload {
   id: string;
@@ -74,10 +75,7 @@ export function ProgressProvider({ children }: { children: ReactNode }) {
                 <div className="progress-bar">
                   <div className="progress-bar__fill" style={{ width: `${percent}%` }} />
                 </div>
-                <span className="progress-indicator__status">
-                  {op.done} / {op.total}
-                  {op.current ? ` — ${op.current}` : ""}
-                </span>
+                <ProgressStatus text={`${op.done} / ${op.total}`} current={op.current} />
               </div>
             );
           })}

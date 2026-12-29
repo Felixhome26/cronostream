@@ -2,13 +2,12 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{params, Connection, ToSql};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::preview;
 use crate::settings;
 use crate::state::AppStateHandle;
 
-const PROGRESS_EVENT: &str = "print-export-progress";
 /// Last target folder the user exported into, remembered per project so the
 /// staging folder is pre-filled the next time the tab is opened.
 const TARGET_FOLDER_KEY: &str = "print_export_target_folder";
@@ -19,79 +18,6 @@ const ROTATED_JPEG_QUALITY: u8 = 95;
 /// Safety net against a pathological folder (or a bug) spinning forever
 /// while looking for a free " (n)" suffix.
 const MAX_NAME_ATTEMPTS: u32 = 9999;
-
-/// One image offered in the print-export list: the item's own data plus
-/// whether it is currently ticked and whether it has already been written
-/// into a target folder before.
-#[derive(Serialize, Clone, Debug)]
-pub struct PrintCandidate {
-    pub id: String,
-    pub original_filename: String,
-    pub display_name: Option<String>,
-    pub stored_path: String,
-    pub thumbnail_path: Option<String>,
-    pub resolved_timestamp: String,
-    pub timestamp_source: String,
-    pub added_at: String,
-    pub file_size_bytes: Option<u64>,
-    pub rotation: i32,
-    pub selected: bool,
-    pub exported_at: Option<String>,
-    pub exported_file_name: Option<String>,
-    pub exported_folder: Option<String>,
-}
-
-/// Images only — this is explicitly a photo-print workflow, so videos,
-/// audio and documents are never listed. Driven from `items` with the
-/// print tables LEFT JOINed on, which also means a leftover row for an
-/// item that was since removed from the project simply never shows up.
-#[tauri::command(async)]
-pub fn list_print_candidates(state: State<AppStateHandle>) -> Result<Vec<PrintCandidate>, String> {
-    let guard = state.lock().map_err(|e| e.to_string())?;
-    let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
-
-    let mut stmt = current
-        .conn
-        .prepare(
-            "SELECT i.id, i.original_filename, i.display_name, i.stored_path, i.thumbnail_path,
-                    i.resolved_timestamp, i.timestamp_source, i.added_at, i.file_size_bytes, i.rotation,
-                    s.item_id IS NOT NULL, e.exported_at, e.file_name, e.target_folder
-             FROM items i
-             LEFT JOIN print_selection s ON s.item_id = i.id
-             LEFT JOIN print_exports e ON e.item_id = i.id
-             WHERE i.file_type = 'image' AND i.removed_at IS NULL
-             -- Text order would mis-sort mixed UTC offsets, and this
-             -- order is visible: it decides which of two photos from the
-             -- same minute keeps the plain filename and which gets the
-             -- (2) suffix.
-             -- See `timeline_commands::list_items`.
-             ORDER BY datetime(i.resolved_timestamp) ASC",
-        )
-        .map_err(|e| e.to_string())?;
-
-    let rows = stmt
-        .query_map([], |row| {
-            Ok(PrintCandidate {
-                id: row.get(0)?,
-                original_filename: row.get(1)?,
-                display_name: row.get(2)?,
-                stored_path: row.get(3)?,
-                thumbnail_path: row.get(4)?,
-                resolved_timestamp: row.get(5)?,
-                timestamp_source: row.get(6)?,
-                added_at: row.get(7)?,
-                file_size_bytes: row.get::<_, Option<i64>>(8)?.map(|v| v as u64),
-                rotation: row.get(9)?,
-                selected: row.get(10)?,
-                exported_at: row.get(11)?,
-                exported_file_name: row.get(12)?,
-                exported_folder: row.get(13)?,
-            })
-        })
-        .map_err(|e| e.to_string())?;
-
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
-}
 
 /// Replaces the whole ticked set in one transaction rather than diffing it —
 /// the frontend always knows the complete selection, and "replace" can't
@@ -165,13 +91,6 @@ pub struct PrintExportSummary {
     pub exported: usize,
     pub failed: Vec<PrintExportFailure>,
     pub target_folder: String,
-}
-
-#[derive(Serialize, Clone)]
-struct PrintExportProgress {
-    done: usize,
-    total: usize,
-    current: String,
 }
 
 /// Strips everything that isn't safe in a filename on Windows/macOS/Linux.
@@ -282,8 +201,21 @@ struct ResolvedEntry {
     stored_path: String,
     rotation: i32,
     /// Filename this item already occupies in *this* target folder from an
-    /// earlier run, if that file is still there.
-    previous_file_name: Option<String>,
+    /// earlier run, if that file is still there, and what was written then.
+    previous: Option<(String, Option<String>)>,
+}
+
+/// Whether the file of an earlier export is still the one written then. The
+/// same name may by now belong to something else: another stream's photo
+/// from the same minute after the folder was emptied, or a copy edited
+/// there. Those are left alone. Exports from before the fingerprint was
+/// kept are recognised if they equal the picture they came from.
+fn is_own_export(exported: &Path, hash: Option<&str>, source: &Path, rotation: i32) -> bool {
+    let Ok(current) = crate::duplicate_hash::blake3_hash(exported) else { return false };
+    match hash {
+        Some(hash) => current == hash,
+        None => rotation == 0 && crate::duplicate_hash::blake3_hash(source).is_ok_and(|original| original == current),
+    }
 }
 
 fn resolve_entries(
@@ -319,17 +251,17 @@ fn resolve_entries(
     let mut previous = std::collections::HashMap::new();
     let dest_folder = dest.to_string_lossy().to_string();
     let mut stmt = conn
-        .prepare("SELECT item_id, file_name FROM print_exports WHERE target_folder = ?1")
+        .prepare("SELECT item_id, file_name, file_hash FROM print_exports WHERE target_folder = ?1")
         .map_err(|e| e.to_string())?;
     let history = stmt
         .query_map(params![dest_folder], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?))
         })
         .map_err(|e| e.to_string())?;
     for row in history {
-        let (item_id, file_name) = row.map_err(|e| e.to_string())?;
+        let (item_id, file_name, hash) = row.map_err(|e| e.to_string())?;
         if dest.join(&file_name).is_file() {
-            previous.insert(item_id, file_name);
+            previous.insert(item_id, (file_name, hash));
         }
     }
 
@@ -346,7 +278,7 @@ fn resolve_entries(
                 // HEIC can't be decoded, so it is exported unchanged.
                 rotation: if crate::fsbrowse::is_heic(Path::new(&stored_path)) { 0 } else { rotation },
                 stored_path,
-                previous_file_name: previous.get(&entry.id).cloned(),
+                previous: previous.get(&entry.id).cloned(),
             })
         })
         .collect())
@@ -360,11 +292,13 @@ pub async fn run_print_export(
     app: AppHandle,
     entries: Vec<PrintExportEntry>,
     dest_folder: String,
+    operation_id: String,
 ) -> Result<PrintExportSummary, String> {
     // Copying (and occasionally re-encoding) a few hundred full-resolution
     // photos is real I/O + CPU work — off the IPC thread with it, same
     // reasoning as `add_items`.
     tauri::async_runtime::spawn_blocking(move || {
+        let _in_use = crate::copy_task::use_open_stream(&app)?;
         let dest = PathBuf::from(&dest_folder);
         if !dest.is_dir() {
             return Err(crate::i18n::tr("Der Zielordner existiert nicht.").to_string());
@@ -386,8 +320,9 @@ pub async fn run_print_export(
             (current.path.clone(), resolve_entries(&current.conn, &entries, &dest)?)
         };
         let total = resolved.len();
-        // (item id, written file name), recorded once the lock is back.
-        let mut written: Vec<(String, String)> = Vec::new();
+        // (item id, written file name, its fingerprint), recorded once the
+        // lock is back.
+        let mut written: Vec<(String, String, Option<String>)> = Vec::new();
         let now = chrono::Local::now().to_rfc3339();
 
         let mut exported = 0usize;
@@ -397,19 +332,20 @@ pub async fn run_print_export(
             let source = Path::new(&entry.stored_path);
             let ext = export_extension(source, entry.rotation);
             // An earlier export of this very image into this very folder is
-            // overwritten under its existing name; everything else gets a
+            // overwritten under its existing name, as long as the file there
+            // is still that export; everything else gets a
             // fresh, collision-free name. The extension has to still match
             // — if the item's rotation changed since, the file format does
             // too, and the old name would then lie about its contents.
-            let reusable = entry
-                .previous_file_name
+            let earlier = entry
+                .previous
                 .as_ref()
-                .map(|name| dest.join(name))
-                .filter(|path| extension_of(path) == ext);
-            if reusable.is_none() {
-                if let Some(stale) = &entry.previous_file_name {
-                    let _ = std::fs::remove_file(dest.join(stale));
-                }
+                .map(|(name, hash)| (dest.join(name), hash.as_deref()))
+                .filter(|(path, hash)| is_own_export(path, *hash, source, entry.rotation))
+                .map(|(path, _)| path);
+            let reusable = earlier.clone().filter(|path| extension_of(path) == ext);
+            if let (None, Some(stale)) = (&reusable, &earlier) {
+                let _ = std::fs::remove_file(stale);
             }
             let overwriting = reusable.is_some();
             let target = match reusable {
@@ -442,15 +378,9 @@ pub async fn run_print_export(
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_else(|| entry.base_name.clone());
-                    let _ = app.emit(
-                        PROGRESS_EVENT,
-                        PrintExportProgress {
-                            done: index + 1,
-                            total,
-                            current: file_name.clone(),
-                        },
-                    );
-                    written.push((entry.id.clone(), file_name));
+                    crate::progress::emit_progress(&app, &operation_id, index + 1, total, &file_name);
+                    let hash = crate::duplicate_hash::blake3_hash(&target).ok();
+                    written.push((entry.id.clone(), file_name, hash));
                 }
                 Err(reason) => {
                     // A half-written file would look like a successful
@@ -466,29 +396,23 @@ pub async fn run_print_export(
                         name: entry.base_name.clone(),
                         reason,
                     });
-                    let _ = app.emit(
-                        PROGRESS_EVENT,
-                        PrintExportProgress {
-                            done: index + 1,
-                            total,
-                            current: entry.base_name.clone(),
-                        },
-                    );
+                    crate::progress::emit_progress(&app, &operation_id, index + 1, total, &entry.base_name);
                 }
             }
         }
 
         let guard = crate::state::lock_project(&state, &project_path)?;
         let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
-        for (item_id, file_name) in &written {
+        for (item_id, file_name, hash) in &written {
             let _ = current.conn.execute(
-                "INSERT INTO print_exports (item_id, exported_at, target_folder, file_name)
-                 VALUES (?1, ?2, ?3, ?4)
+                "INSERT INTO print_exports (item_id, exported_at, target_folder, file_name, file_hash)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(item_id) DO UPDATE SET
                     exported_at = excluded.exported_at,
                     target_folder = excluded.target_folder,
-                    file_name = excluded.file_name",
-                params![item_id, now, dest_folder, file_name],
+                    file_name = excluded.file_name,
+                    file_hash = excluded.file_hash",
+                params![item_id, now, dest_folder, file_name, hash],
             );
         }
         settings::set(&current.conn, TARGET_FOLDER_KEY, &dest_folder)?;
@@ -535,6 +459,23 @@ mod tests {
         let third = unique_path(&dir, "09.10.2026 - 14.30 Uhr", "jpg").unwrap();
         assert_eq!(third.file_name().unwrap(), "09.10.2026 - 14.30 Uhr - 3.jpg");
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn only_the_own_earlier_export_may_be_replaced() {
+        let dir = std::env::temp_dir().join(format!("cronostream-print-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (source, exported) = (dir.join("quelle.jpg"), dir.join("01.03.2016 - 11.00 Uhr.jpg"));
+        std::fs::write(&source, b"Bild").unwrap();
+        std::fs::write(&exported, b"Bild").unwrap();
+        let hash = crate::duplicate_hash::blake3_hash(&exported).unwrap();
+
+        assert!(is_own_export(&exported, Some(&hash), &source, 0));
+        assert!(is_own_export(&exported, None, &source, 0), "exported before fingerprints were kept");
+        std::fs::write(&exported, b"Ein anderes Bild").unwrap();
+        assert!(!is_own_export(&exported, Some(&hash), &source, 0));
+        assert!(!is_own_export(&exported, None, &source, 0));
         std::fs::remove_dir_all(&dir).ok();
     }
 

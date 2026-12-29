@@ -96,7 +96,9 @@ export function useViewerEdits({ viewerItem, setItems, setViewerItem, showToast 
       );
       return;
     }
-    if (iso === viewerItem.resolved_timestamp) return;
+    // Compared as the field shows it, to the minute: looking at a date must
+    // not cut off its seconds and mark it as set by hand.
+    if (committed === toDatetimeLocalValue(viewerItem.resolved_timestamp)) return;
     // Captured before the await: the viewer may have moved on to the next
     // file by the time the save returns, and the new date belongs to this one.
     const id = viewerItem.id;

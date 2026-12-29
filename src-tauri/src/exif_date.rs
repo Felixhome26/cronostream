@@ -173,14 +173,12 @@ fn parse_exif_datetime(raw: &str, offset: Option<&str>) -> Option<String> {
 /// (a clock time that never existed locally) is nudged forward by an hour
 /// so the file still lands on the right day at roughly the right time.
 pub(crate) fn local_to_rfc3339(naive: chrono::NaiveDateTime) -> String {
-    use chrono::TimeZone;
-    if let Some(dt) = chrono::Local.from_local_datetime(&naive).earliest() {
+    use crate::local_time::from_local;
+    if let Some(dt) = from_local(naive) {
         return dt.to_rfc3339();
     }
     let shifted = naive + chrono::Duration::hours(1);
-    chrono::Local
-        .from_local_datetime(&shifted)
-        .earliest()
+    from_local(shifted)
         .map(|dt| dt.to_rfc3339())
         .unwrap_or_else(|| naive.and_utc().to_rfc3339())
 }

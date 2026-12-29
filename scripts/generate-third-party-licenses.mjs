@@ -78,6 +78,17 @@ function addText(text) {
   return id;
 }
 
+function htmlToText(html) {
+  const entities = { lt: "<", gt: ">", quot: '"', amp: "&", nbsp: " " };
+  return html
+    .replace(/<(style|script|head)\b[\s\S]*?<\/\1>/gi, "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&#(x?)([0-9a-f]+);/gi, (_, hex, code) => String.fromCodePoint(parseInt(code, hex ? 16 : 10)))
+    .replace(/&(lt|gt|quot|amp|nbsp);/g, (_, name) => entities[name])
+    .replace(/[ \t]+$/gm, "")
+    .replace(/\n{3,}/g, "\n\n");
+}
+
 const LICENSE_FILE = /^(licen[cs]e|copying|notice|unlicense)/i;
 const FILE_HINTS = {
   MIT: /mit/i,
@@ -214,13 +225,17 @@ function pdfiumEntries() {
   }
   const version = readFileSync(join(dir, "VERSION"), "utf8").split(" ")[0];
   const files = readdirSync(join(dir, "licenses")).sort();
-  const text = (file) => addText(readFileSync(join(dir, "licenses", file), "utf8"));
+  // The Rust library's notices come as HTML; the About panel shows plain text.
+  const text = (file) => {
+    const content = readFileSync(join(dir, "licenses", file), "utf8");
+    return addText(file.endsWith(".html") ? htmlToText(content) : content);
+  };
   // PDFium itself, then the libraries compiled into it.
   const main = files.filter((file) => /^pdfium/.test(file));
   // One entry per library — libjpeg-turbo comes with two files (.md, .ijg).
   const bundled = new Map();
   for (const file of files.filter((file) => !/^pdfium/.test(file))) {
-    const name = file.replace(/\.(txt|md|ijg)$/, "").replace(/_/g, "-");
+    const name = file.replace(/\.(txt|md|ijg|html)$/, "").replace(/_/g, "-");
     bundled.set(name, [...(bundled.get(name) ?? []), text(file)]);
   }
   return [

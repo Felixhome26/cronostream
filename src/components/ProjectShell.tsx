@@ -5,7 +5,7 @@ import { t, tn } from "../i18n";
 import { SETTING_KEYS, type AddItemsResult, type DatedPath, type ProjectInfo, type ProjectSettings, type SettingScope } from "../types";
 import { setEarliestDateYear } from "../utils/datetime";
 import { DEFAULT_LANE_STACK } from "../utils/fileKindLane";
-import CopyProgress from "./CopyProgress";
+import CopyProgress, { copiedMessage } from "./CopyProgress";
 import DiaryDialog, { type DiaryRequest, type FileViewRequest } from "./DiaryDialog";
 import { formatBytes } from "./DeleteStreamDialog";
 import FileBrowser, { CATEGORY_DEFAULT_TAB, type BrowserCategory, type BrowserTab } from "./FileBrowser";
@@ -125,6 +125,7 @@ const PEEK_TAB_LABEL_KEY: Record<BrowserTab, string> = {
   file_ops: "browser.tabs.fileOps",
   duplicates: "browser.tabs.duplicates",
   archive: "browser.tabs.archive",
+  folders: "browser.tabs.folders",
   trash: "browser.tabs.trash",
   backup: "browser.tabs.backup",
   settings: "browser.tabs.settings",
@@ -464,11 +465,11 @@ export default function ProjectShell({
     }
   }
 
-  function handleBackupDone() {
+  function handleBackupDone(_path: string | null, leftOut: number) {
     setBackupStarting(false);
     setBackupTaskId(null);
     setBackupBusy(false);
-    showToast(t(backupUpdating ? "project.backupUpdated" : "project.backupSuccess"));
+    showToast(copiedMessage(t(backupUpdating ? "project.backupUpdated" : "project.backupSuccess"), leftOut));
   }
 
   function handleBackupCancelled() {
@@ -500,7 +501,8 @@ export default function ProjectShell({
           >
             <span className="icon-btn__glyph" data-anim="back">←</span>
           </button>
-          <div className="project-shell__title" title={project.name}>
+          {/* The counts too: a narrow window has no room for their line. */}
+          <div className="project-shell__title" title={[project.name, statsLine].filter(Boolean).join("\n")}>
             {project.name}
           </div>
           {statsLine && (
@@ -722,11 +724,11 @@ export default function ProjectShell({
             onSettingScopeChange={updateSettingScope}
           />
           </ErrorBoundary>
+          {/* Inside the overlay, so the overlay's own dialogs open above it. */}
+          {!browserHidden && !peekDismissed && peekSnapshot && peekEnabledHere && (
+            <MiniViewer snapshot={peekSnapshot} onSwitch={peekAtTimeline} onHide={() => setPeekDismissed(true)} />
+          )}
         </div>
-      )}
-
-      {showBrowser && !browserHidden && !peekDismissed && peekSnapshot && peekEnabledHere && (
-        <MiniViewer snapshot={peekSnapshot} onSwitch={peekAtTimeline} onHide={() => setPeekDismissed(true)} />
       )}
       {showBrowser && browserHidden && <ReturnPill label={t(PEEK_TAB_LABEL_KEY[peekTab])} onReturn={returnToBrowser} />}
 

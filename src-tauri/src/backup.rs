@@ -45,7 +45,7 @@ pub fn start_backup(
     // comment for what that would do.
     copy_task::ensure_destination_outside_source(&src, &backup_dir)?;
 
-    let (task_id, cancel) = tasks.register();
+    let (task_id, cancel) = tasks.register(&[&src])?;
     let src_for_rewrite = src.clone();
     copy_task::spawn_copy(
         app,
@@ -198,7 +198,7 @@ pub fn start_backup_update(
     backup_path: String,
 ) -> Result<String, String> {
     let (src, backup) = checked_target(&state, &backup_path)?;
-    let (task_id, cancel) = tasks.register();
+    let (task_id, cancel) = tasks.register(&[&src, &backup])?;
     copy_task::spawn_backup_update(app, task_id.clone(), src, backup, cancel);
     Ok(task_id)
 }
@@ -275,6 +275,8 @@ mod tests {
         // No log at all (a backup from before the log existed): nothing to ask.
         let empty = Connection::open_in_memory().unwrap();
         assert!(!has_own_changes(&empty, &current));
+        // Windows deletes no open file.
+        drop((current, backup));
         for dir in [current_dir, backup_dir] {
             std::fs::remove_dir_all(dir).unwrap();
         }

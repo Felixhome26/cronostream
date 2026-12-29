@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-const FILE_NAME: &str = "preview_cache.sqlite";
+use crate::app_cache::PREVIEW_DB;
 
 /// Upper bound for the cached image bytes of each of the two tables. The
 /// cache used to grow without limit, and one disk search over a big photo
@@ -19,27 +19,18 @@ const PRUNE_EVERY_WRITES: u32 = 200;
 
 static WRITES_SINCE_PRUNE: AtomicU32 = AtomicU32::new(0);
 
-/// Where the cache lives: the user's cache folder (`~/.cache/cronostream` on
-/// Linux), where a cache belongs — not the config folder, which people back
-/// up. Falls back to `fallback_dir` on a system without a cache folder.
+/// Where the cache lives: the user's cache folder (`app_cache`), where a
+/// cache belongs — not the config folder, which people back up. Falls back
+/// to `fallback_dir` on a system without a cache folder.
 fn cache_file(fallback_dir: &Path) -> PathBuf {
-    dirs::cache_dir()
-        .map(|dir| dir.join("cronostream"))
-        .unwrap_or_else(|| fallback_dir.to_path_buf())
-        .join(FILE_NAME)
+    crate::app_cache::dir().unwrap_or_else(|| fallback_dir.to_path_buf()).join(PREVIEW_DB)
 }
 
 /// Removes the cache an older version kept in the config folder. Nothing
 /// in it is lost: every entry is regenerated from its source file on demand.
 fn remove_legacy_cache(app_config_dir: &Path, current: &Path) {
-    let legacy = app_config_dir.join(FILE_NAME);
-    if legacy == current {
-        return;
-    }
-    for suffix in ["", "-wal", "-shm"] {
-        let mut name = legacy.clone().into_os_string();
-        name.push(suffix);
-        let _ = std::fs::remove_file(PathBuf::from(name));
+    if app_config_dir.join(PREVIEW_DB) != current {
+        crate::app_cache::remove_preview_db(app_config_dir);
     }
 }
 
@@ -55,7 +46,12 @@ pub fn open(app_config_dir: &Path) -> rusqlite::Result<Connection> {
         std::fs::create_dir_all(dir).ok();
     }
     remove_legacy_cache(app_config_dir, &file);
-    let conn = Connection::open(&file)?;
+    let conn = crate::sidecar_db::open(&file, init)?.conn;
+    prune(&conn);
+    Ok(conn)
+}
+
+fn init(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
@@ -80,9 +76,7 @@ pub fn open(app_config_dir: &Path) -> rusqlite::Result<Connection> {
          -- generated before the orientation/colour-space fixes), and the
          -- whole cache regenerates on demand anyway.
          DROP TABLE IF EXISTS full_preview_cache;",
-    )?;
-    prune(&conn);
-    Ok(conn)
+    )
 }
 
 /// Drops the oldest entries of a table until its cached bytes fit the

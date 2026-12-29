@@ -7,6 +7,7 @@ import ChoiceRow from "./ChoiceRow";
 import PreferencesGroup from "./PreferencesGroup";
 import PreferencesRow, { Reveal, Switch, ToggleRow } from "./PreferencesRow";
 import { useSettings } from "./SettingsContext";
+import ProgressStatus from "../../ProgressStatus";
 
 const NAV_MODES: ViewerNavMode[] = ["category", "all", "custom"];
 const NAV_TYPES: { type: ViewerNavType; labelKey: string }[] = [
@@ -157,11 +158,14 @@ export default function CategoryViewer() {
               <div className="progress-bar">
                 <div className="progress-bar__fill" style={{ width: `${regenPercentDone}%` }} />
               </div>
-              <p className="progress-bar__status">
-                {regenProgress.total > 0
-                  ? `${regenProgress.done} / ${regenProgress.total}${regenProgress.current ? ` – ${regenProgress.current}` : ""}`
-                  : t("settings.videoFrameRegenPreparing")}
-              </p>
+              <ProgressStatus
+                text={
+                  regenProgress.total > 0
+                    ? `${regenProgress.done} / ${regenProgress.total}`
+                    : t("settings.videoFrameRegenPreparing")
+                }
+                current={regenProgress.current ?? ""}
+              />
             </div>
           )}
           {error && <span className="prefs-row__error">{error}</span>}

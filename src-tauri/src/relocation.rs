@@ -54,7 +54,7 @@ fn written_on_windows(path: &str) -> bool {
 /// written) and the parts from the project's own folder on. The last
 /// directory named like one of the project's folders counts, so a root that
 /// itself contains, say, an "originals" folder is still found correctly.
-fn split_stored(path: &str) -> Option<(&str, Vec<&str>)> {
+pub(crate) fn split_stored(path: &str) -> Option<(&str, Vec<&str>)> {
     let windows = written_on_windows(path);
     let mut segments: Vec<(usize, &str)> = Vec::new();
     let mut start = 0;
@@ -236,6 +236,7 @@ mod tests {
     }
 
     /// A project database at `root` whose rows were written under `written_root`.
+    /// To be dropped before the folder goes: Windows deletes no open file.
     fn project(root: &Path, written_root: &str, sep: &str, files: &[&str]) -> Connection {
         let conn = crate::project::open_project_db(root).unwrap();
         for (i, file) in files.iter().enumerate() {
@@ -292,6 +293,7 @@ mod tests {
         let root = temp_dir("same");
         let conn = project(&root, &root.to_string_lossy(), "/", &["a.jpg", "b.jpg"]);
         assert_eq!(detect(&conn, &root).unwrap(), None);
+        drop(conn);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -309,6 +311,7 @@ mod tests {
         assert_eq!(PathBuf::from(stored), root.join("originals/2020/05/a.jpg"));
         assert_eq!(PathBuf::from(thumb), root.join("thumbnails/2020/05/a.jpg.jpg"));
         assert_eq!(detect(&conn, &root).unwrap(), None);
+        drop(conn);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -321,6 +324,7 @@ mod tests {
         relocate(&conn, &root, &found.old_root).unwrap();
         let stored: String = conn.query_row("SELECT stored_path FROM items", [], |r| r.get(0)).unwrap();
         assert_eq!(PathBuf::from(stored), root.join("originals").join("2020").join("05").join("a.jpg"));
+        drop(conn);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -330,6 +334,7 @@ mod tests {
         let conn = project(&root, "/old/place", "/", &["a.jpg"]);
         std::fs::remove_dir_all(root.join("originals")).unwrap();
         assert_eq!(detect(&conn, &root).unwrap(), None);
+        drop(conn);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -360,6 +365,7 @@ mod tests {
         assert_eq!(PathBuf::from(attachment), root.join("diary/d1/anhang/foto.jpg"));
         let other: String = conn.query_row("SELECT stored_path FROM items WHERE id = 'x'", [], |r| r.get(0)).unwrap();
         assert_eq!(other, "/elsewhere/originals/2020/05/x.jpg");
+        drop(conn);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -372,6 +378,7 @@ mod tests {
         let before = Connection::open(&copy).unwrap();
         let stored: String = before.query_row("SELECT stored_path FROM items", [], |r| r.get(0)).unwrap();
         assert_eq!(stored, "/old/place/originals/2020/05/a.jpg");
+        drop((conn, before));
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -42,6 +42,8 @@ export interface CopyProgressPayload {
   status: CopyTaskStatus;
   error: string | null;
   result_path: string | null;
+  /// Links to folders and dead links that were not copied.
+  left_out: number;
 }
 
 export type FileKind = "image" | "video" | "audio" | "document" | "email" | "other";
@@ -280,6 +282,9 @@ export type ActionLogType =
   | "remove"
   | "purge"
   | "rename"
+  | "note_change"
+  | "rotate"
+  | "diary_edit"
   | "date_change"
   | "ai_date_change"
   | "setting_change"
@@ -409,12 +414,6 @@ export interface ProjectFileEntry {
   filePresent: boolean;
 }
 
-export interface TransferProgress {
-  done: number;
-  total: number;
-  current: string;
-}
-
 /// Deleting a whole stream and restoring one (see
 /// `src-tauri/src/delete_commands.rs`).
 export interface DeletionPreview {
@@ -434,6 +433,8 @@ export interface DeletionOutcome {
   freedBytes: number;
   /** Set when the database was kept, so the deletion stays reversible. */
   keptId: string | null;
+  /** The part of the folder that could not be deleted, if any. */
+  leftover: string | null;
 }
 
 export interface DeletedStream {
@@ -587,9 +588,6 @@ export interface VideoRegenProgress {
 // --- Disk search (Dateibrowser-Suche) ---------------------------------
 
 export type DiskSearchDateField = "created" | "modified";
-/// "use_cache" ("Schnell aus Cache laden") vs "reindex" ("Neu indizieren") —
-/// see `disk_search::IndexMode` on the backend.
-export type DiskSearchIndexMode = "use_cache" | "reindex";
 
 /// Shape passed as `search_disk`'s `params` argument — field names are
 /// camelCase here (unlike most other invoke payloads in this file) because
@@ -621,26 +619,19 @@ export interface DiskSearchParamsInput {
   /// false = "schnell", true = "gründlich" (also confirms with a full
   /// content hash).
   verifyDuplicateContent: boolean;
-  indexMode: DiskSearchIndexMode;
+  /// "Neu einlesen": read the disk even if the folder is in the index.
+  reindex: boolean;
 }
-
-export type DiskSearchPhase = "counting" | "scanning" | "deduping_results" | "checking_against_project";
 
 export interface DiskSearchProgressPayload {
   task_id: string;
-  phase: DiskSearchPhase;
   done: number;
+  /// 0 = not known: the folder is being read for the first time.
   total: number;
+  hits: number;
+  /// The file at hand, with its folder.
   current_action: string;
   estimated_seconds_remaining: number | null;
-}
-
-export interface DiskSearchDuplicateMatch {
-  existing_item_id: string;
-  existing_display_name: string;
-  existing_thumbnail_path: string | null;
-  existing_resolved_timestamp: string;
-  content_verified: boolean;
 }
 
 export interface DiskSearchHit {
@@ -650,21 +641,29 @@ export interface DiskSearchHit {
   size: number;
   fs_created_at: string | null;
   fs_modified_at: string | null;
-  duplicate: DiskSearchDuplicateMatch | null;
+}
+
+/// The next hits, in the order found; added to the ones before.
+export interface DiskSearchHitsPayload {
+  task_id: string;
+  hits: DiskSearchHit[];
 }
 
 export interface DiskSearchDonePayload {
   task_id: string;
-  hits: DiskSearchHit[];
+  hit_count: number;
   cancelled: boolean;
   error: string | null;
-  /// Hits removed as duplicates of another hit in this same search — not
-  /// part of `hits` any more, so this is the only way to still show how
-  /// many were collapsed away.
+  /// Files left out as copies of another hit.
   within_results_duplicates_removed: number;
-  /// (Already-deduped) hits removed because their content already exists
-  /// in the project — same reasoning.
+  /// Files left out because the stream already has them.
   already_in_project_hidden: number;
+  /// Folders that could not be opened, so their files are missing.
+  unreadable_folders: number;
+  /// Set when the search stopped at the safety cap: how many files it read.
+  stopped_after: number | null;
+  /// Unix seconds; set when the hits come from the index, not the disk.
+  indexed_at: number | null;
 }
 
 /// Result of looking through a folder for replacement files
@@ -853,4 +852,11 @@ export interface PrivacyDetails {
   scope: PrivacyScope;
   autoHideMinutes: number;
   showIndicator: boolean;
+}
+
+/// Result of removing items (`timeline_commands::Removal`): `kept` of the
+/// `removed` ones were to be deleted for good but could not be.
+export interface Removal {
+  removed: number;
+  kept: number;
 }

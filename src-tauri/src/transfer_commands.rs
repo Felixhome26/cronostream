@@ -41,9 +41,10 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
+use crate::folder_layout::Layout;
 use crate::action_log::{self, ActionType, LogEntry};
 use crate::items;
 use crate::lock::{self, LockState};
@@ -51,15 +52,6 @@ use crate::project;
 use crate::recent;
 use crate::schema::LIVE_ITEMS;
 use crate::state::AppStateHandle;
-
-const TRANSFER_PROGRESS_EVENT: &str = "transfer-progress";
-
-#[derive(Serialize, Clone)]
-struct TransferProgress {
-    done: usize,
-    total: usize,
-    current: String,
-}
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -125,6 +117,8 @@ struct SourceAttachment {
     file_type: String,
     position: i64,
     added_at: String,
+    /// Where it was once added from.
+    source_path: Option<String>,
 }
 
 impl SourceItem {
@@ -232,11 +226,13 @@ pub async fn transfer_items(
     item_ids: Vec<String>,
     move_mode: Option<bool>,
     include_duplicates: Option<bool>,
+    operation_id: String,
 ) -> Result<TransferResult, String> {
     let include_duplicates = include_duplicates.unwrap_or(false);
     // Copying originals and thumbnails is plain file I/O, and a transfer
     // can easily be hundreds of files — same reasoning as `add_items`.
     tauri::async_runtime::spawn_blocking(move || {
+        let _in_use = crate::copy_task::use_open_stream(&app)?;
         let state = app.state::<AppStateHandle>();
         let item_ids = crate::privacy::without_hidden(&state, item_ids, crate::privacy::Surface::Everywhere)?;
 
@@ -266,8 +262,10 @@ pub async fn transfer_items(
 
             (current.path.clone(), read_source_items(&current.conn, &item_ids)?)
         };
+        let _target_in_use = crate::copy_task::use_streams(&app, &[&target], crate::copy_task::UseKind::Shared)?;
         let target_conn = project::open_project_db(&target)?;
         let target_name = project::project_info(&target_conn, &target).name;
+        let layout = Layout::load(&target_conn, &target)?;
 
         let batch_id = if sources.len() > 1 {
             Some(Uuid::new_v4().to_string())
@@ -284,10 +282,7 @@ pub async fn transfer_items(
         let mut arrived_source_ids: Vec<String> = Vec::new();
 
         for (index, item) in sources.iter().enumerate() {
-            let _ = app.emit(
-                TRANSFER_PROGRESS_EVENT,
-                TransferProgress { done: index, total, current: item.label().to_string() },
-            );
+            crate::progress::emit_progress(&app, &operation_id, index, total, item.label());
 
             // Same rule as a normal import — the same source file does not
             // go into one stream twice — extended by a content
@@ -304,7 +299,7 @@ pub async fn transfer_items(
                 }
             }
 
-            match transfer_one(&target, &target_conn, item, batch_id.as_deref()) {
+            match transfer_one(&target, &target_conn, item, batch_id.as_deref(), &layout) {
                 Ok(new_id) => {
                     log_entries.push(LogEntry::presence(&new_id, &item.original_filename));
                     arrived_source_ids.push(item.id.clone());
@@ -329,15 +324,12 @@ pub async fn transfer_items(
         let removed_from_source = if move_mode.unwrap_or(false) && !arrived_source_ids.is_empty() {
             let guard = crate::state::lock_project(&state, &project_path)?;
             let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
-            crate::timeline_commands::remove_items_by_ids(&current.conn, &current.path, &arrived_source_ids, |_, _, _| {})?
+            crate::timeline_commands::remove_items_by_ids(&current.conn, &current.path, &arrived_source_ids, |_, _, _| {})?.removed
         } else {
             0
         };
 
-        let _ = app.emit(
-            TRANSFER_PROGRESS_EVENT,
-            TransferProgress { done: total, total, current: String::new() },
-        );
+        crate::progress::emit_progress(&app, &operation_id, total, total, "");
 
         Ok(TransferResult { transferred: log_entries.len(), skipped, target_name, removed_from_source })
     })
@@ -553,7 +545,7 @@ fn read_source_items(conn: &Connection, item_ids: &[String]) -> Result<Vec<Sourc
         if item.is_diary() {
             let mut stmt = conn
                 .prepare(
-                    "SELECT original_filename, stored_path, file_type, position, added_at
+                    "SELECT original_filename, stored_path, file_type, position, added_at, source_path
                      FROM diary_attachments WHERE diary_id = ?1 ORDER BY position",
                 )
                 .map_err(|e| e.to_string())?;
@@ -565,6 +557,7 @@ fn read_source_items(conn: &Connection, item_ids: &[String]) -> Result<Vec<Sourc
                         file_type: row.get(2)?,
                         position: row.get(3)?,
                         added_at: row.get(4)?,
+                        source_path: row.get(5)?,
                     })
                 })
                 .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
@@ -578,9 +571,15 @@ fn read_source_items(conn: &Connection, item_ids: &[String]) -> Result<Vec<Sourc
 /// Copies one item with all its parts into the target and returns its new
 /// id there. On any failure nothing of it is left behind in the target: the
 /// files are removed again and no row was committed.
-fn transfer_one(target: &Path, conn: &Connection, item: &SourceItem, batch_id: Option<&str>) -> Result<String, String> {
+fn transfer_one(
+    target: &Path,
+    conn: &Connection,
+    item: &SourceItem,
+    batch_id: Option<&str>,
+    layout: &Layout,
+) -> Result<String, String> {
     let new_id = Uuid::new_v4().to_string();
-    let copied = copy_into(target, item, &new_id)?;
+    let copied = copy_into(target, item, &new_id, layout)?;
     if let Err(reason) = insert_into(conn, &new_id, item, &copied, batch_id) {
         // The rows are what make the copy part of the project; without
         // them the files would just sit there unreferenced.
@@ -608,6 +607,7 @@ struct CopiedAttachment {
     file_type: String,
     position: i64,
     added_at: String,
+    source_path: Option<String>,
 }
 
 impl CopiedFiles {
@@ -623,11 +623,11 @@ impl CopiedFiles {
 }
 
 /// Copies one item's original and thumbnail into the target project,
-/// following the same year/month layout a normal import uses — so the
+/// following the same folder scheme a normal import there uses — so the
 /// target folder stays browsable in a file manager, which is the whole
 /// reason that layout exists. A diary entry instead gets the layout
 /// `diary.rs` uses, under its new id.
-fn copy_into(target: &Path, item: &SourceItem, new_id: &str) -> Result<CopiedFiles, String> {
+fn copy_into(target: &Path, item: &SourceItem, new_id: &str, layout: &Layout) -> Result<CopiedFiles, String> {
     if item.is_diary() {
         return copy_diary_into(target, item, new_id);
     }
@@ -640,13 +640,11 @@ fn copy_into(target: &Path, item: &SourceItem, new_id: &str) -> Result<CopiedFil
     let (year, month) = items::year_month(&item.resolved_timestamp);
     let short_id = Uuid::new_v4().simple().to_string()[..8].to_string();
 
-    let originals_dir = target.join("originals").join(&year).join(&month);
-    std::fs::create_dir_all(&originals_dir)
-        .map_err(|e| crate::trf!("Konnte Zielordner nicht anlegen: {e}", e = e))?;
     // Only ever a single file name: a name with a separator in it would
     // otherwise point into a subfolder that does not exist (or out of
     // `originals` altogether).
-    let stored = originals_dir.join(format!("{short_id}_{}", crate::diary::safe_name(&item.original_filename)));
+    let name = crate::diary::safe_name(&item.original_filename);
+    let stored = layout.place(&item.file_type, &item.resolved_timestamp, &name, &short_id, None)?;
     crate::safe_io::copy_durably(stored_source, &stored).map_err(|e| crate::trf!("Konnte Datei nicht kopieren: {e}", e = e))?;
 
     let thumbnail = copy_thumbnail(target, item, &year, &month, &short_id);
@@ -713,6 +711,7 @@ fn copy_diary_into(target: &Path, item: &SourceItem, new_id: &str) -> Result<Cop
                 file_type: attachment.file_type.clone(),
                 position: attachment.position,
                 added_at: attachment.added_at.clone(),
+                source_path: attachment.source_path.clone(),
             });
         }
         Ok(())
@@ -788,8 +787,8 @@ fn insert_into(
 
     for attachment in &copied.attachments {
         tx.execute(
-            "INSERT INTO diary_attachments (id, diary_id, original_filename, stored_path, file_type, position, added_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO diary_attachments (id, diary_id, original_filename, stored_path, file_type, position, added_at, source_path)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 Uuid::new_v4().to_string(),
                 new_id,
@@ -798,6 +797,7 @@ fn insert_into(
                 attachment.file_type,
                 attachment.position,
                 attachment.added_at,
+                attachment.source_path,
             ],
         )
         .map_err(|e| crate::trf!("Konnte Anhang nicht speichern: {e}", e = e))?;
@@ -922,6 +922,7 @@ mod tests {
         let sources = read_source_items(&source.conn, &ids).unwrap();
         let mut skipped = Vec::new();
         let mut log_entries = Vec::new();
+        let layout = Layout::load(&target.conn, &target.path).unwrap();
 
         for item in &sources {
             if let Some(found) = find_duplicate_in_target(&target.conn, item) {
@@ -932,7 +933,7 @@ mod tests {
                 });
                 continue;
             }
-            match transfer_one(&target.path, &target.conn, item, None) {
+            match transfer_one(&target.path, &target.conn, item, None, &layout) {
                 Ok(new_id) => log_entries.push(LogEntry::presence(&new_id, &item.original_filename)),
                 Err(reason) => skipped.push(TransferSkipped { item_id: item.id.clone(), label: item.label().to_string(), reason }),
             }

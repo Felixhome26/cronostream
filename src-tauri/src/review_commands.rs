@@ -196,7 +196,8 @@ pub struct ManifestImportResult {
 #[tauri::command]
 pub async fn import_paths_from_manifest(app: AppHandle, manifest_path: String, operation_id: String) -> Result<ManifestImportResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let content = std::fs::read_to_string(&manifest_path)
+        let content = std::fs::read(&manifest_path)
+            .map(|bytes| decode_list(&bytes))
             .map_err(|_| crate::i18n::tr("Diese Textdatei konnte nicht gelesen werden.").to_string())?;
 
         let lines: Vec<&str> = content
@@ -246,6 +247,25 @@ pub async fn import_paths_from_manifest(app: AppHandle, manifest_path: String, o
     .map_err(|e| crate::trf!("Hintergrund-Aufgabe fehlgeschlagen: {e}", e = e))?
 }
 
+/// The text of a list of paths as the usual editors save it: UTF-8 with or
+/// without a mark at the start, "Unicode" (UTF-16) of the Windows editor,
+/// and Latin-1 for anything older.
+fn decode_list(bytes: &[u8]) -> String {
+    let utf16 = |bytes: &[u8], unit: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = bytes.chunks_exact(2).map(|pair| unit([pair[0], pair[1]])).collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, u16::from_le_bytes),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, u16::from_be_bytes),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        _ => match std::str::from_utf8(bytes) {
+            Ok(text) => text.to_string(),
+            Err(_) => bytes.iter().map(|&byte| byte as char).collect(),
+        },
+    }
+}
+
 /// One file plus the date the user settled on for it.
 #[derive(Deserialize, Clone, Debug)]
 pub struct DatedPath {
@@ -265,6 +285,7 @@ pub struct DatedPath {
 #[tauri::command]
 pub async fn add_items_with_dates(app: AppHandle, entries: Vec<DatedPath>, operation_id: String) -> Result<AddItemsResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _in_use = crate::copy_task::use_open_stream(&app)?;
         let state = app.state::<AppStateHandle>();
 
         let batch_id = if entries.len() > 1 {
@@ -279,7 +300,7 @@ pub async fn add_items_with_dates(app: AppHandle, entries: Vec<DatedPath>, opera
 
         // State lock only for this read phase and the final inserts (see
         // `commit_prepared_batch`), not for the copying in between.
-        let (project_path, default_percent, quick_hash_decisions) = {
+        let (project_path, default_percent, quick_hash_decisions, layout) = {
             let guard = state.lock().map_err(|e| e.to_string())?;
             let current = guard.current_project.as_ref().ok_or(crate::i18n::no_stream_open())?;
 
@@ -306,6 +327,7 @@ pub async fn add_items_with_dates(app: AppHandle, entries: Vec<DatedPath>, opera
                 current.path.clone(),
                 items::default_video_frame_percent(&current.conn),
                 items::quick_hash_decisions(&current.conn, &to_prepare),
+                crate::folder_layout::Layout::load(&current.conn, &current.path)?,
             )
         };
 
@@ -322,6 +344,7 @@ pub async fn add_items_with_dates(app: AppHandle, entries: Vec<DatedPath>, opera
 
         let overrides = &overrides;
         let quick_hash_decisions = &quick_hash_decisions;
+        let layout = &layout;
         let progress_total = to_prepare_count;
         let progress_done = AtomicUsize::new(0);
         let prepared_results: Vec<(String, Result<items::PreparedItem, String>)> = std::thread::scope(|scope| {
@@ -344,6 +367,8 @@ pub async fn add_items_with_dates(app: AppHandle, entries: Vec<DatedPath>, opera
                                     default_percent,
                                     date_override,
                                     compute_quick_hash,
+                                    layout,
+                                    None,
                                 );
                                 let done = progress_done.fetch_add(1, Ordering::SeqCst) + 1;
                                 crate::progress::emit_progress(app, operation_id, done, progress_total, &path);
@@ -395,7 +420,7 @@ pub async fn get_full_image_preview(app: AppHandle, path: String, max_dim: Optio
         }
 
         if fsbrowse::classify(path_obj) != FileKind::Image {
-            return Err("Diese Ansicht zeigt nur Bilder.".to_string());
+            return Err(crate::i18n::tr("Diese Ansicht zeigt nur Bilder.").to_string());
         }
 
         // Generation is the expensive part, so only it waits for a slot —
@@ -467,5 +492,16 @@ mod tests {
         assert!(!info.auto_value.is_empty());
 
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn lists_of_every_usual_editor_are_read() {
+        let text = "/fotos/Grün.jpg\r\n";
+        let units = |f: fn(u16) -> [u8; 2]| text.encode_utf16().flat_map(f).collect::<Vec<_>>();
+        assert_eq!(super::decode_list(text.as_bytes()), text);
+        assert_eq!(super::decode_list(&[b"\xEF\xBB\xBF", text.as_bytes()].concat()), text);
+        assert_eq!(super::decode_list(&[&[0xFF, 0xFE][..], &units(u16::to_le_bytes)].concat()), text);
+        assert_eq!(super::decode_list(&[&[0xFE, 0xFF][..], &units(u16::to_be_bytes)].concat()), text);
+        assert_eq!(super::decode_list(b"/fotos/Gr\xFCn.jpg\r\n"), text);
     }
 }

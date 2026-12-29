@@ -27,6 +27,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
+use crate::copy_task::{self, UseKind};
 use crate::fsbrowse;
 use crate::items;
 use crate::lock::{self, LockState, LOCK_FILENAME};
@@ -61,6 +62,8 @@ fn is_own_entry(name: &str) -> bool {
         || name == "thumbnails"
         // Diary entries and their attachments.
         || name == "diary"
+        // The record "Ordner aufräumen" keeps.
+        || name == crate::folder_tidy::LOG_FILENAME
         || name == LOCK_FILENAME
         || name == lock::LEGACY_LOCK_FILENAME
         // The database under its name and under the one it had before the
@@ -128,7 +131,7 @@ fn ensure_safe_to_delete(
         }
     }
 
-    Ok(path)
+    Ok(crate::system_files::plain(path))
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -190,10 +193,18 @@ fn count_restorable(conn: &Connection) -> i64 {
     )) else {
         return 0;
     };
+    // A diary entry's text is in the database itself.
+    let entries: i64 = conn
+        .query_row(
+            &format!("SELECT COUNT(*) FROM items WHERE file_type = ?1 AND {LIVE_ITEMS}"),
+            [crate::diary::DIARY_KIND],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
     let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) else {
         return 0;
     };
-    rows.flatten().filter(|p| Path::new(p).is_file()).count() as i64
+    entries + rows.flatten().filter(|p| Path::new(p).is_file()).count() as i64
 }
 
 pub(crate) fn folder_size(path: &Path) -> u64 {
@@ -232,6 +243,9 @@ pub struct DeletionOutcome {
     /// Set when the database was kept, so the UI can point at the restore
     /// list.
     pub kept_id: Option<String>,
+    /// The stream is gone, but part of its folder could not be deleted and
+    /// lies here.
+    pub leftover: Option<String>,
 }
 
 /// Deletes a stream's folder from disk, optionally keeping its database
@@ -245,12 +259,15 @@ pub fn delete_stream(
 ) -> Result<DeletionOutcome, String> {
     let config = config_dir(&app)?;
     let home = app.path().home_dir().ok();
-    let path = ensure_safe_to_delete(Path::new(&path), &config, home.as_deref())?;
+    let listed = path;
+    let path = ensure_safe_to_delete(Path::new(&listed), &config, home.as_deref())?;
+    // Not while it is being duplicated, backed up into or copied to.
+    let _in_use = copy_task::use_streams(&app, &[&path], UseKind::Delete)?;
 
     {
         let guard = state.lock().map_err(|e| e.to_string())?;
         if let Some(current) = guard.current_project.as_ref() {
-            if current.path.canonicalize().map(|p| p == path).unwrap_or(false) {
+            if current.path.canonicalize().map(|p| crate::system_files::plain(p) == path).unwrap_or(false) {
                 return Err(crate::i18n::tr("Dieser Stream ist gerade geöffnet und muss zuerst geschlossen werden.").to_string());
             }
         }
@@ -264,6 +281,9 @@ pub fn delete_stream(
     }
 
     let outcome = perform_deletion(&path, keep_log, &deleted_dir(&app)?)?;
+    // Under the path it is listed with, which a link or another spelling can
+    // make differ from the resolved one.
+    let _ = recent::remove_recent(&app, &listed);
     let _ = recent::remove_recent(&app, &path.to_string_lossy());
     Ok(outcome)
 }
@@ -275,7 +295,9 @@ pub fn delete_stream(
 pub(crate) fn delete_stream_for_uninstall(app: &AppHandle, path: &Path) -> Result<(), String> {
     let config = config_dir(app)?;
     let home = app.path().home_dir().ok();
-    let path = ensure_safe_to_delete(path, &config, home.as_deref())?;
+    let listed = path;
+    let path = ensure_safe_to_delete(listed, &config, home.as_deref())?;
+    let _in_use = copy_task::use_streams(app, &[&path], UseKind::Delete)?;
     if let LockState::Active { .. } = lock::check(&path) {
         return Err(
             crate::i18n::tr("Dieser Stream ist gerade in einem anderen Fenster geöffnet und muss dort zuerst geschlossen werden.")
@@ -283,6 +305,7 @@ pub(crate) fn delete_stream_for_uninstall(app: &AppHandle, path: &Path) -> Resul
         );
     }
     perform_deletion(&path, false, &config.join(DELETED_DIR))?;
+    let _ = recent::remove_recent(app, &listed.to_string_lossy());
     let _ = recent::remove_recent(app, &path.to_string_lossy());
     Ok(())
 }
@@ -337,9 +360,32 @@ fn perform_deletion(
         None
     };
 
-    fs::remove_dir_all(path).map_err(|e| crate::trf!("Konnte den Ordner nicht löschen: {e}", e = e))?;
+    // Moved aside in one step first. That fails while any file in it is open
+    // in another program (Windows) or the place is write-protected, and then
+    // nothing has been deleted yet: never half a stream.
+    let doomed = doomed_path(path);
+    if let Err(e) = crate::safe_io::rename_patiently(path, &doomed, crate::safe_io::FILE_PATIENCE) {
+        if let Some(id) = &kept_id {
+            let _ = fs::remove_file(kept_dir.join(format!("{id}.db")));
+        }
+        return Err(crate::trf!(
+            "Der Ordner lässt sich nicht löschen ({e}). Meist ist noch eine Datei daraus in einem anderen Programm geöffnet. Es wurde nichts gelöscht.",
+            e = e
+        ));
+    }
+    let leftover = crate::safe_io::remove_dir_all_patiently(&doomed, crate::safe_io::FILE_PATIENCE)
+        .is_err()
+        .then(|| doomed.to_string_lossy().to_string());
+    let freed_bytes = freed_bytes.saturating_sub(if leftover.is_some() { folder_size(&doomed) } else { 0 });
 
-    Ok(DeletionOutcome { name, freed_bytes, kept_id })
+    Ok(DeletionOutcome { name, freed_bytes, kept_id, leftover })
+}
+
+/// The name a stream's folder gets right before it is deleted.
+fn doomed_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".geloescht-{}", &Uuid::new_v4().simple().to_string()[..8]));
+    path.with_file_name(name)
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -496,13 +542,14 @@ fn restore_into(
         file_size_bytes: Option<i64>,
         fs_modified_at: Option<String>,
         video_frame_percent: Option<f64>,
+        stored_path: String,
     }
 
     let pending: Vec<Pending> = {
         let mut stmt = conn
             .prepare(&format!(
                 "SELECT id, source_path, COALESCE(display_name, original_filename),
-                        resolved_timestamp, file_size_bytes, fs_modified_at, video_frame_percent
+                        resolved_timestamp, file_size_bytes, fs_modified_at, video_frame_percent, stored_path
                  FROM items WHERE {LIVE_ITEMS}"
             ))
             .map_err(|e| e.to_string())?;
@@ -516,12 +563,16 @@ fn restore_into(
                     file_size_bytes: row.get(4)?,
                     fs_modified_at: row.get(5)?,
                     video_frame_percent: row.get(6)?,
+                    stored_path: row.get(7)?,
                 })
             })
             .map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
     };
 
+    // Every row still refers to the path its copy had; each entry gets that
+    // name back if its place has not changed.
+    let layout = crate::folder_layout::Layout::load(&conn, project_path)?;
     let total = pending.len();
     let mut restored = 0usize;
     let mut changed = Vec::new();
@@ -529,6 +580,12 @@ fn restore_into(
 
     for (index, item) in pending.iter().enumerate() {
         on_progress(index, total, &item.label);
+
+        if let Some(lost) = crate::diary::revive_entry(&conn, project_path, &item.id)? {
+            missing.extend(lost.into_iter().map(|name| format!("{}: {name}", item.label)));
+            restored += 1;
+            continue;
+        }
 
         let source = item.source_path.as_deref().map(Path::new).filter(|p| p.is_file());
         let Some(source) = source else {
@@ -558,6 +615,8 @@ fn restore_into(
             &fs_created,
             &fs_modified,
             item.video_frame_percent.unwrap_or(default_percent),
+            &layout,
+            Some(&item.stored_path),
         ) {
             Ok((stored, thumbnail)) => {
                 conn.execute(
@@ -678,7 +737,7 @@ mod tests {
         let scratch = Scratch::new();
         let project = scratch.project("Test");
         let ok = ensure_safe_to_delete(&project, &scratch.config(), None).unwrap();
-        assert_eq!(ok, project.canonicalize().unwrap());
+        assert_eq!(ok, crate::system_files::plain(project.canonicalize().unwrap()));
     }
 
     #[test]
@@ -814,6 +873,47 @@ mod tests {
         assert!(!project.exists(), "the folder is gone");
         // Nothing was kept, so there is nothing to restore from.
         assert!(!kept_dir.join("x.db").exists());
+    }
+
+    /// Whatever keeps the folder from going: the stream stays whole, and
+    /// nothing of it shows up among the deleted ones.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_go_stays_complete() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = Scratch::new();
+        let project = scratch.project("Gesperrt");
+        fs::write(project.join("originals").join("a.bin"), b"a").unwrap();
+        let kept_dir = scratch.config().join("kept");
+        fs::create_dir_all(&kept_dir).unwrap();
+        fs::set_permissions(&scratch.root, fs::Permissions::from_mode(0o555)).unwrap();
+        let result = perform_deletion(&project.canonicalize().unwrap(), true, &kept_dir);
+        fs::set_permissions(&scratch.root, fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(result.unwrap_err().contains("nichts gelöscht"));
+        assert!(project.join("originals/a.bin").is_file());
+        assert!(project::db_path(&project).is_file());
+        assert_eq!(fs::read_dir(&kept_dir).unwrap().count(), 0);
+    }
+
+    /// Part of the folder resists: reported with its place, not as a failure
+    /// that leaves a broken stream in the list.
+    #[cfg(unix)]
+    #[test]
+    fn what_could_not_be_deleted_is_named() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = Scratch::new();
+        let project = scratch.project("Rest");
+        let locked = project.join("originals").join("fest");
+        fs::create_dir_all(&locked).unwrap();
+        fs::write(locked.join("a.bin"), b"a").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let outcome = perform_deletion(&project.canonicalize().unwrap(), false, &scratch.root.join("kept")).unwrap();
+        let leftover = PathBuf::from(outcome.leftover.expect("the rest is named"));
+        assert!(!project.exists());
+        assert!(leftover.join("originals/fest/a.bin").is_file());
+        fs::set_permissions(leftover.join("originals/fest"), fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     #[test]
