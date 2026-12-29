@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { photo, runCheck } from "./harness.mjs";
+import { python } from "./system.mjs";
 
 await runCheck("media-server", async (app) => {
   const { s, check, work } = app;
@@ -37,7 +38,7 @@ for _ in range(${rounds}):
     for s in socks: s.close()
 `;
   const { pathname, search } = new URL(url);
-  const lines = execFileSync("python3", ["-I", "-c", burst, String(port), pathname + search], { encoding: "utf8" }).trim().split("\n").map((l) => l.split(" ").map(Number));
+  const lines = execFileSync(python, ["-I", "-c", burst, String(port), pathname + search], { encoding: "utf8" }).trim().split("\n").map((l) => l.split(" ").map(Number));
   const stuck = lines.reduce((sum, [n]) => sum + n, 0);
   const badRounds = lines.filter(([n]) => n > 0).length;
   const slowest = Math.max(...lines.map(([, ms]) => ms));

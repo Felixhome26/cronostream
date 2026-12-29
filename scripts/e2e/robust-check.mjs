@@ -6,6 +6,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { photo, runCheck, sleep } from "./harness.mjs";
+import { appFolders, windows } from "./system.mjs";
 import { Session } from "./webdriver.mjs";
 
 function find(dir, name) {
@@ -27,7 +28,7 @@ await runCheck("robust", async (app) => {
   await app.s.invoke("close_current_project");
   await sleep(500);
 
-  const helpers = ["pending_drops.sqlite", "preview_cache.sqlite", "disk_search_index.sqlite"].map((n) => find(work, n));
+  const helpers = ["pending_drops.sqlite", "preview_cache.sqlite", "disk_search_index.sqlite"].map((n) => (windows ? Object.values(appFolders()).map((dir) => find(dir, n)).find(Boolean) : find(work, n)));
   check("Hilfsdateien gefunden", helpers.every(Boolean), helpers.map((h) => h && h.replace(work, "…")).join(", "));
   const texts = readdirSync(dirname(helpers[0])).filter((n) => /\.(json|txt)$/.test(n)).map((n) => join(dirname(helpers[0]), n));
   await app.s.close();
@@ -47,6 +48,7 @@ await runCheck("robust", async (app) => {
   };
   const stopApp = async () => {
     await app.s?.close().catch(() => {});
+    app.s = null;
     await sleep(1200);
   };
 
@@ -57,7 +59,7 @@ await runCheck("robust", async (app) => {
   const bus = join(work, "bus.conf");
   writeFileSync(bus, `<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><policy context="default">
     <allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>`);
-  const windows = () => {
+  const windowThere = () => {
     try {
       return execFileSync("xwininfo", ["-root", "-tree"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).includes('"CronoStream"');
     } catch {
@@ -65,14 +67,20 @@ await runCheck("robust", async (app) => {
     }
   };
   const survives = async () => {
+    // On Windows nothing waits for ever, an app that dies is noticed.
+    if (windows) {
+      const { up, why } = await start();
+      await stopApp();
+      return { up, why: why ?? "Fenster offen" };
+    }
     let said = "";
     const child = spawn("dbus-run-session", [`--config-file=${bus}`, "--", app.binary], { env: { ...process.env, ...app.env }, detached: true, stdio: ["ignore", "ignore", "pipe"] });
     child.stderr.on("data", (chunk) => (said += chunk));
     let ended = false;
     child.on("exit", () => (ended = true));
     const crash = () => /Failed to setup app: (.*)/.exec(said)?.[1];
-    for (let i = 0; i < 60 && !ended && !crash() && !windows(); i++) await sleep(250);
-    const up = !ended && !crash() && windows();
+    for (let i = 0; i < 60 && !ended && !crash() && !windowThere(); i++) await sleep(250);
+    const up = !ended && !crash() && windowThere();
     const why = up ? "Fenster offen" : crash() ?? "kein Fenster";
     if (!ended) process.kill(-child.pid, "SIGTERM");
     await sleep(500);
@@ -113,7 +121,7 @@ await runCheck("robust", async (app) => {
   });
 
   // Mail attachments a crash left behind.
-  const left = join(app.env.XDG_CACHE_HOME, basename(dirname(helpers[0])), "attachments", "alt-0");
+  const left = join(appFolders(app.env).cache, "attachments", "alt-0");
   mkdirSync(left, { recursive: true });
   writeFileSync(join(left, "alt.txt"), "alt");
   const again = await start();

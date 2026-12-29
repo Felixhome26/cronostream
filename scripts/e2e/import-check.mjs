@@ -3,9 +3,10 @@
 // a stream with thousands of them. Same build and setup as csp-check.mjs:
 //   xvfb-run -a node scripts/e2e/import-check.mjs [--binary <path>] [--port <n>] [--keep]
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { photo, runCheck, sleep, textFile } from "./harness.mjs";
+import { appFolders, filesBelow, python, unreadableFile, windows } from "./system.mjs";
 
 await runCheck("import", async (app) => {
   const { s, check, work } = app;
@@ -20,7 +21,9 @@ await runCheck("import", async (app) => {
   };
 
   // ---- names ------------------------------------------------------------------------
-  const names = ["Leer zeichen & Ümläut ß.jpg", "zitat'\"`$(x);#%20+.jpg", "日本語 😀.jpg", `${"lang".repeat(62)}.jpg`, "ohne_endung.JPG", "zerlegt u\u0308ber.jpg"];
+  // Windows allows no " in a name; there the longest makes a path well over
+  // the 260 characters many programs stop at.
+  const names = ["Leer zeichen & Ümläut ß.jpg", windows ? "zitat'`$(x);#%20+.jpg" : "zitat'\"`$(x);#%20+.jpg", "日本語 😀.jpg", `${"lang".repeat(62)}.jpg`, "ohne_endung.JPG", "zerlegt u\u0308ber.jpg"];
   for (const [i, name] of names.entries()) photo(join(src, name), "green", day(2013 + i), `${200 + i * 10}x200`);
   const named = [];
   for (const name of names) named.push([name, await add(join(src, name))]);
@@ -35,11 +38,14 @@ await runCheck("import", async (app) => {
   const [bad, waiting] = await s.exec(`const w = [...document.querySelectorAll(".timeline-tile img")].filter((i) => !i.naturalWidth); return [w.length, w.filter((i) => !i.complete).length];`);
   check("Zeitleiste zeigt alle davon mit Bild", (await app.count(".timeline-tile img")) >= 7 && bad === 0, `${await app.count(".timeline-tile img")} Bilder, ${bad} leer, davon ${waiting} nach 15 s noch ohne Antwort`);
 
-  // A name in the old Latin-1 encoding, as from old CDs and archives.
+  // A name in the old Latin-1 encoding, as from old CDs and archives. Windows
+  // has none, it hands out every name as Unicode.
+  if (!windows) {
   mkdirSync(join(src, "alt"));
-  execFileSync("python3", ["-I", "-c", "import os,sys,shutil; shutil.copy(sys.argv[1], os.path.join(os.fsencode(sys.argv[2]), b'gr\\xfcn.jpg'))", good, join(src, "alt")]);
+  execFileSync(python, ["-I", "-c", "import os,sys,shutil; shutil.copy(sys.argv[1], os.path.join(os.fsencode(sys.argv[2]), b'gr\\xfcn.jpg'))", good, join(src, "alt")]);
   const listing = await s.invoke("list_directory", { path: join(src, "alt") });
   check("Datei mit altem Latin-1-Namen ist als nicht hinzufügbar gekennzeichnet", listing.entries.length === 1 && listing.entries[0].can_add === false, `angezeigt als „${listing.entries[0]?.name}“`);
+  }
 
   // ---- content ------------------------------------------------------------------------
   const whole = readFileSync(photo(join(src, "gross.jpg"), "blue", day(2001), "1600x1200"));
@@ -76,7 +82,7 @@ await runCheck("import", async (app) => {
   await add(mail);
   const unpacked = await s.invoke("extract_item_email_attachment", { id: live().find((r) => r.original_filename === "mit-anhang.eml")?.id, index: 0 });
   const folder = dirname(dirname(unpacked));
-  check("E-Mail-Anhang liegt im Zwischenspeicher der App, nur für den Benutzer lesbar", readFileSync(unpacked, "utf8").includes("Inhalt des Anhangs") && unpacked.startsWith(work) && !unpacked.includes("cronostream-attachments") && (statSync(folder).mode & 0o077) === 0, unpacked.replace(work, "…"));
+  check("E-Mail-Anhang liegt im Zwischenspeicher der App, nur für den Benutzer lesbar", readFileSync(unpacked, "utf8").includes("Inhalt des Anhangs") && unpacked.startsWith(appFolders(app.env).cache) && !unpacked.includes("cronostream-attachments") && (windows || (statSync(folder).mode & 0o077) === 0), unpacked.replace(work, "…"));
 
   const film = live().find((r) => r.original_filename === "kaputt.mp4");
   check("Video ohne lesbares Bild wird aufgenommen, ohne Vorschaubild", outcome[6].endsWith("aufgenommen") && film && !film.thumbnail_path, outcome[6]);
@@ -89,14 +95,15 @@ await runCheck("import", async (app) => {
 
   const locked = join(src, "gesperrt.jpg");
   copyFileSync(good, locked);
-  chmodSync(locked, 0);
+  const release = unreadableFile(locked);
   const no = await add(locked);
   check("Unlesbare Datei: übersprungen mit Grund", !no.ok && no.reason.length > 5, no.reason);
+  release();
   const gone = await add(join(src, "gibtsnicht.jpg"));
   check("Fehlende Datei: übersprungen mit Grund", !gone.ok, gone.reason);
   symlinkSync(join(src, "nirgends"), join(src, "verweis.jpg"));
   check("Toter Verweis: übersprungen", !(await add(join(src, "verweis.jpg"))).ok);
-  const parts = execFileSync("find", [path, "-name", "*.part*"]).toString().trim();
+  const parts = filesBelow(path).filter((f) => f.includes(".part")).join(", ");
   check("Keine halben Dateien im Stream-Ordner", parts === "", parts);
 
   // ---- list of paths --------------------------------------------------------------------
@@ -122,7 +129,8 @@ await runCheck("import", async (app) => {
   const fresh = photo(join(src, "neu.jpg"), "orange", day(2007), "230x150");
   const twin = join(src, "zwilling", "gut.jpg");
   mkdirSync(join(src, "zwilling"));
-  execFileSync("cp", ["-p", good, twin]);
+  copyFileSync(good, twin);
+  utimesSync(twin, day(2012), day(2012));
   await s.invoke("add_pending_drops", { paths: [fresh, twin] });
   await app.click(".fab--pending");
   await app.says("Mögliches Duplikat");

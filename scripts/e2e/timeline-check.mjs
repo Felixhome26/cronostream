@@ -14,25 +14,14 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { makeTimelineFixtures } from "./fixtures.mjs";
-import { Session, sleep, startDriver } from "./webdriver.mjs";
+import { filesBelow } from "./system.mjs";
+import { Session, defaultBinary, sleep, startDriver } from "./webdriver.mjs";
 
-const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const args = process.argv.slice(2);
 const keep = args.includes("--keep");
 const binary = args.includes("--binary") ? args[args.indexOf("--binary") + 1] : defaultBinary();
-
-function defaultBinary() {
-  let targetDir = process.env.CARGO_TARGET_DIR;
-  if (!targetDir) {
-    const config = join(repo, "src-tauri", ".cargo", "config.toml");
-    const match = existsSync(config) && readFileSync(config, "utf8").match(/^target-dir\s*=\s*"(.+)"/m);
-    targetDir = match ? match[1] : join(repo, "src-tauri", "target");
-  }
-  return join(targetDir, "x86_64-unknown-linux-gnu", "debug", "cronostream");
-}
 
 if (!existsSync(binary)) {
   console.error(`timeline-check: no build at ${binary} (see the comment at the top of csp-check.mjs)`);
@@ -508,10 +497,10 @@ try {
 
   // Damaged on purpose: a thumbnail gone, a stray file, one byte changed.
   const thumbsDir = join(project.path, "thumbnails");
-  const thumbFile = execFileSync("find", [thumbsDir, "-type", "f", "-name", "*.jpg"]).toString().trim().split("\n")[0];
+  const thumbFile = join(thumbsDir, filesBelow(thumbsDir).find((f) => f.endsWith(".jpg")));
   rmSync(thumbFile);
   writeFileSync(join(project.path, "originals", "liegengeblieben.part"), "x");
-  const original = execFileSync("find", [join(project.path, "originals"), "-type", "f", "-name", "*.jpg"]).toString().trim().split("\n")[0];
+  const original = join(project.path, "originals", filesBelow(join(project.path, "originals")).find((f) => f.endsWith(".jpg")));
   writeFileSync(original, Buffer.concat([readFileSync(original), Buffer.from([0])]));
   const secondRun = await runArchiveCheck();
   await shot("archiv-2");

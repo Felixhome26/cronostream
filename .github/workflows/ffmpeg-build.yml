@@ -54,6 +54,12 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # In the public repository the publish script brings the release
+          # along with the tag; there is nothing left to do then.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists."
+            exit 0
+          fi
           gh release create "$GITHUB_REF_NAME" dist/*.zip \
             --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
             --notes "LGPL 2.1+ ffmpeg for CronoStream's installers (libvpx, Opus; system H.264/AAC encoders). Licenses inside each zip; complete sources in ffmpeg-sources.zip."

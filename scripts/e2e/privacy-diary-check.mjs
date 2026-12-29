@@ -1,10 +1,10 @@
 // End-to-end check of the diary, the private mode, settings that must survive
 // a restart, and the language switch. Same build and setup as csp-check.mjs:
 //   xvfb-run -a node scripts/e2e/privacy-diary-check.mjs [--binary <path>] [--port <n>] [--keep]
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { KEY, photo, runCheck, sleep, textFile } from "./harness.mjs";
+import { closeWindow } from "./system.mjs";
 
 await runCheck("privacy-diary", async (app) => {
   const { s, check, work } = app;
@@ -43,27 +43,7 @@ await runCheck("privacy-diary", async (app) => {
   const asked = await app.says("Änderungen verwerfen?", 3000);
   check("Esc mit Text: Rückfrage", asked);
   await app.click(".diary-modal button", "Weiter bearbeiten");
-  // The window's own close button, as the window manager sends it, to the
-  // windows of the tested build only.
-  const pressClose = () =>
-    execFileSync("python3", ["-I", "-c", `
-import os, sys
-from Xlib import X, display
-from Xlib.protocol import event
-d = display.Display()
-pid, wm, delete = (d.intern_atom(n) for n in ("_NET_WM_PID", "WM_PROTOCOLS", "WM_DELETE_WINDOW"))
-def walk(w):
-    yield w
-    for c in w.query_tree().children: yield from walk(c)
-for w in walk(d.screen().root):
-    p, name = w.get_full_property(pid, X.AnyPropertyType), w.get_wm_name()
-    if not p or not w.get_full_property(wm, X.AnyPropertyType) or w.get_attributes().map_state != X.IsViewable: continue
-    if os.path.realpath(f"/proc/{p.value[0]}/exe") != sys.argv[1]: continue
-    print(name)
-    w.send_event(event.ClientMessage(window=w, client_type=wm, data=(32, [delete, X.CurrentTime, 0, 0, 0])))
-d.sync()
-`, realpathSync(app.binary)], { encoding: "utf8" }).trim();
-  const closed = pressClose();
+  const closed = closeWindow(app);
   check("Fenster schließen mit ungespeichertem Text: Rückfrage", await app.see(".confirm-dialog", 4000), closed || "kein Fenster gefunden");
   await app.shot("fenster-schliessen");
   await app.click(".confirm-dialog button", "Abbrechen");

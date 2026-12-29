@@ -2,7 +2,7 @@
 // AI chat, the help, and the interface in all three languages. Same build and
 // setup as csp-check.mjs:
 //   xvfb-run -a node scripts/e2e/dialogs-check.mjs [--binary <path>] [--port <n>] [--keep]
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { KEY, photo, runCheck, sleep } from "./harness.mjs";
 
 await runCheck("dialogs", async (app) => {
@@ -86,7 +86,7 @@ await runCheck("dialogs", async (app) => {
   await app.click(".ai-metadata .btn--primary"); // copies the text for the AI
   await app.see(".ai-metadata__panel--import");
   const copied = await s.exec(`return window.__copied ?? "";`);
-  check("Text für die KI kopiert, nennt alle gewählten Dateien", files.every((f) => copied.includes(f.split("/").pop())), `${copied.length} Zeichen`);
+  check("Text für die KI kopiert, nennt alle gewählten Dateien", files.every((f) => copied.includes(basename(f))), `${copied.length} Zeichen`);
   const paste = async (rows, wrap = (t) => t) => {
     await s.exec(`window.__clip = arguments[0];`, wrap(JSON.stringify({ suggestions: rows })));
     await app.click(".ai-metadata__panel--import .btn--primary");

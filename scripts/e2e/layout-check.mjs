@@ -15,8 +15,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defaultBinary } from "../anleitung/sitzung.mjs";
-import { Session, sleep, startDriver } from "./webdriver.mjs";
+import { Session, defaultBinary, sleep, startDriver } from "./webdriver.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);

@@ -2,15 +2,18 @@
 // real app: hits while it is still searching, cancelling, copies and files the
 // stream already has, the second search from the index, "Neu einlesen". Same
 // build and setup as csp-check.mjs, then:
-//   xvfb-run -a -s "-screen 0 1700x1100x24" node scripts/e2e/disk-search-check.mjs --stream <folder>
+//   xvfb-run -a -s "-screen 0 1700x1100x24" node scripts/e2e/disk-search-check.mjs [--stream <folder>]
 //     [--port 4444] [--binary <path>] [--keep]
-// The stream given is only read; everything happens on a copy, and only a
+// The stream given is only read; everything happens on a copy (without one, a
+// new stream with a single picture does), and only a
 // small folder made here is searched.
-import { chmodSync, closeSync, cpSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { closeSync, cpSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defaultBinary } from "../anleitung/sitzung.mjs";
-import { Session, sleep, startDriver } from "./webdriver.mjs";
+import { photo as makePhoto } from "./harness.mjs";
+import { unreadableFolder, windows } from "./system.mjs";
+import { Session, defaultBinary, sleep, startDriver } from "./webdriver.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
@@ -23,25 +26,29 @@ for (const [name, dir] of [["XDG_CONFIG_HOME", ".config"], ["XDG_DATA_HOME", ".l
   mkdirSync(env[name], { recursive: true });
 }
 const stream = join(work, "Kopie");
-cpSync(opt("--stream", ""), stream, { recursive: true });
+const given = opt("--stream", null);
+if (given) cpSync(given, stream, { recursive: true });
 
 // 600 pictures in 6 folders, each its own size; three copies of one of them
 // under other names; a picture the stream has; a mail without extension; a
 // folder that cannot be opened. Last in the alphabet, large files that differ
 // only in the middle: comparing them thoroughly takes a while.
 const root = join(env.HOME, "Suche");
-const photos = readdirSync(join(stream, "originals"), { recursive: true }).filter((n) => /\.jpe?g$/i.test(n)).map((n) => join(stream, "originals", n));
-const photo = readFileSync(photos[0]);
+const inStream = given
+  ? join(stream, "originals", readdirSync(join(stream, "originals"), { recursive: true }).find((n) => /\.jpe?g$/i.test(n)))
+  : makePhoto(join(work, "im Stream.jpg"), "olive", new Date(2015, 1, 1));
+const photo = readFileSync(inStream);
 const write = (path, content) => { mkdirSync(join(root, path, ".."), { recursive: true }); writeFileSync(join(root, path), content); };
 for (let i = 0; i < 600; i++) write(`Ordner ${i % 6}/bild ${String(i).padStart(3, "0")}.jpg`, i < 60 ? Buffer.concat([photo, Buffer.alloc(i + 1)]) : Buffer.alloc(100 + i, "x"));
 for (const n of [1, 2, 3]) write(`Sicherung/kopie ${n}.jpg`, Buffer.alloc(100 + 599, "x"));
 write("Sicherung/aus dem stream.jpg", photo);
 write("Post/nachricht", "From: a@example.org\r\nTo: b@example.org\r\nSubject: Hallo\r\n\r\nText");
 write("Zu/geheim.jpg", "x");
-chmodSync(join(root, "Zu"), 0o000);
+const unlock = unreadableFolder(join(root, "Zu"));
 // Sparse: 1.5 GB each to read, next to nothing on the disk.
 for (let i = 0; i < 6; i++) {
   write(`Zz/video ${i}.mp4`, "");
+  if (windows) execFileSync("fsutil.exe", ["sparse", "setflag", join(root, `Zz/video ${i}.mp4`)], { stdio: "ignore" });
   const file = openSync(join(root, `Zz/video ${i}.mp4`), "r+");
   ftruncateSync(file, 1.5 * 1024 ** 3);
   writeSync(file, Buffer.from([i + 1]), 0, 1, 700 * 1024 ** 2);
@@ -62,6 +69,11 @@ try {
   const js = (script, ...a) => s.exec(script, ...a);
   const shot = async (name) => writeFileSync(join(work, `${name}.png`), await s.screenshot());
   await s.waitFor(`return document.body.innerText.includes("Stream")`, 60000);
+  if (!given) {
+    await s.invoke("create_project", { name: "Kopie", parentPath: work });
+    await s.invoke("add_items", { paths: [inStream] });
+    await s.invoke("close_current_project");
+  }
   await s.invoke("open_project", { path: stream, force: true });
   const moved = await s.invoke("check_project_relocation");
   if (moved) await s.invoke("relocate_project_paths", { oldRoot: moved.oldRoot });
@@ -185,7 +197,7 @@ try {
 } finally {
   await s?.close().catch(() => {});
   stop();
-  chmodSync(join(root, "Zu"), 0o755);
+  unlock();
   rmSync(root, { recursive: true, force: true });
   rmSync(stream, { recursive: true, force: true });
 }

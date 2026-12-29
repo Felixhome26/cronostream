@@ -17,25 +17,14 @@
 // or with --keep.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { makeFixtures } from "./fixtures.mjs";
-import { Session, sleep, startDriver } from "./webdriver.mjs";
+import { appFolders } from "./system.mjs";
+import { Session, defaultBinary, sleep, startDriver } from "./webdriver.mjs";
 
-const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const args = process.argv.slice(2);
 const keep = args.includes("--keep");
 const binary = args.includes("--binary") ? args[args.indexOf("--binary") + 1] : defaultBinary();
-
-function defaultBinary() {
-  let targetDir = process.env.CARGO_TARGET_DIR;
-  if (!targetDir) {
-    const config = join(repo, "src-tauri", ".cargo", "config.toml");
-    const match = existsSync(config) && readFileSync(config, "utf8").match(/^target-dir\s*=\s*"(.+)"/m);
-    targetDir = match ? match[1] : join(repo, "src-tauri", "target");
-  }
-  return join(targetDir, "x86_64-unknown-linux-gnu", "debug", "cronostream");
-}
 
 if (!existsSync(binary)) {
   console.error(`csp-check: no build at ${binary} (see the comment at the top of this file)`);
@@ -48,7 +37,7 @@ for (const [name, dir] of [["XDG_CONFIG_HOME", "config"], ["XDG_DATA_HOME", "dat
   env[name] = join(work, dir);
   mkdirSync(env[name], { recursive: true });
 }
-const debugLog = join(env.XDG_CONFIG_HOME, "com.felixheck.cronostream", "debug.log");
+const debugLog = join(appFolders(env).config, "debug.log");
 
 const results = [];
 function check(name, ok, detail = "") {
@@ -173,8 +162,9 @@ try {
                      (e) => done({ error: String(e) }));`, tag);
     return [played.time > 0.5 && !played.error, played.error ?? `${played.time?.toFixed(1)} s`];
   }
-  const viewerImage = `const img = document.querySelector("[class*=viewer] img[src*='127.0.0.1']");
-                       return img && img.complete && img.naturalWidth > 0;`;
+  // A PDF page replaces its thumbnail (media server) as soon as it is drawn (blob).
+  const viewerImage = `return [...document.querySelectorAll("[class*=viewer] img[src*='127.0.0.1'], [class*=viewer] img[src^='blob:']")]
+                         .some((img) => img.complete && img.naturalWidth > 0);`;
 
   // Photo and video tiles both show a thumbnail from the media server; the
   // viewer tells them apart. Documents have one too and come further down.

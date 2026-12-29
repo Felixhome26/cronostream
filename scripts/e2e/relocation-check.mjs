@@ -6,25 +6,14 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { makeTimelineFixtures } from "./fixtures.mjs";
-import { Session, sleep, startDriver } from "./webdriver.mjs";
+import { filesBelow } from "./system.mjs";
+import { Session, defaultBinary, sleep, startDriver } from "./webdriver.mjs";
 
-const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const args = process.argv.slice(2);
 const keep = args.includes("--keep");
 const binary = args.includes("--binary") ? args[args.indexOf("--binary") + 1] : defaultBinary();
-
-function defaultBinary() {
-  let targetDir = process.env.CARGO_TARGET_DIR;
-  if (!targetDir) {
-    const config = join(repo, "src-tauri", ".cargo", "config.toml");
-    const match = existsSync(config) && readFileSync(config, "utf8").match(/^target-dir\s*=\s*"(.+)"/m);
-    targetDir = match ? match[1] : join(repo, "src-tauri", "target");
-  }
-  return join(targetDir, "x86_64-unknown-linux-gnu", "debug", "cronostream");
-}
 
 if (!existsSync(binary)) {
   console.error(`relocation-check: no build at ${binary} (see the comment at the top of csp-check.mjs)`);
@@ -146,7 +135,7 @@ try {
 
   await s.invoke("start_backup_update", { backupPath });
   const updated = await waitFor(() => {
-    const found = execFileSync("find", [join(backupPath, "originals"), "-name", "*nachtrag.jpg"]).toString().trim();
+    const found = filesBelow(join(backupPath, "originals")).find((f) => f.endsWith("nachtrag.jpg"));
     return found && !existsSync(join(backupPath, ".cronostream-update.partial")) ? found : null;
   });
   await sleep(1500);

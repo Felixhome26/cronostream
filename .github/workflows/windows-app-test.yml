@@ -3,6 +3,11 @@
 # tidy the folders, restart), uninstalls it and checks that the stream is
 # still complete. What it does step by step: scripts/e2e/windows-check.mjs.
 #
+# A second job, "Checks", goes through everything else a user does with the
+# checks written for Linux (scripts/e2e/windows-all.mjs): mails, import, file
+# operations, folders, backup and restore, disk search, diary, private mode,
+# timeline and so on.
+#
 # Builds nothing: it takes the installer of an earlier "Build Windows
 # installer" run (windows-build.yml). Those are kept for 7 days.
 #
@@ -10,7 +15,7 @@
 # because every run costs Actions minutes on the private repository.
 #
 # Where to look: the run's summary page lists every step; screenshots and
-# logs are in the artifact "windows-app-test".
+# logs are in the artifacts "windows-app-test" and "windows-checks-*".
 #
 # Not covered, only testable by hand: dragging with the mouse (mails from
 # Outlook included), Windows' own file dialogs, sound, SmartScreen and
@@ -29,6 +34,20 @@ on:
       sha256:
         description: SHA-256 of its setup .exe (empty = do not compare)
         required: false
+      jobs:
+        description: What to run
+        type: choice
+        options: [both, app, checks]
+        default: both
+      only:
+        description: Checks to run, separated by commas (empty = all)
+        required: false
+      parts:
+        description: Another split over the machines, as a JSON list (for repeating a check)
+        required: false
+      reader:
+        description: 1 = read the database along during "undo" (fileops)
+        required: false
 
 permissions:
   contents: read
@@ -40,6 +59,7 @@ concurrency:
 
 jobs:
   app:
+    if: inputs.jobs != 'checks'
     runs-on: windows-latest
     timeout-minutes: 15
     defaults:
@@ -92,6 +112,80 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: windows-app-test
+          path: bericht
+          retention-days: 3
+          if-no-files-found: ignore
+
+  checks:
+    if: inputs.jobs != 'app'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    # Machines side by side, each with checks of about the same length.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.parts || '["import,csp,media-server", "fileops,mail,robust", "timeline,folders,relocation", "streams,disk-search,dates", "privacy-diary,dialogs,undo"]') }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Only the test scripts.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/e2e
+
+      # 24 for `node:sqlite` with a timeout, which harness.mjs uses.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Fetch the installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ inputs.build_run }}
+          EXPECTED: ${{ inputs.sha256 }}
+        run: |
+          gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --name cronostream-windows-setup --dir setup
+          exe=$(ls setup/*.exe)
+          sum=$(sha256sum < "$exe" | cut -d' ' -f1)
+          echo "$exe $sum"
+          if [ -z "$EXPECTED" ]; then
+            echo "::warning::Prüfsumme nicht verglichen: $sum"
+          elif [ "$sum" != "$EXPECTED" ]; then
+            echo "::error::Falscher Installer: $sum statt $EXPECTED"
+            exit 1
+          fi
+          mv "$exe" setup/setup.exe
+
+      # Makes the tests' pictures, videos and sounds. The app does not get to
+      # see it (E2E_TOOLS): it has to find the ffmpeg it came with.
+      - name: Tools and screen size
+        shell: pwsh
+        run: |
+          choco install ffmpeg --no-progress -y | Select-Object -Last 3
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+
+      - name: Run the checks
+        env:
+          E2E_TOOLS: C:\ProgramData\chocolatey\bin
+          PART: ${{ matrix.part }}
+          ONLY: ${{ inputs.only }}
+          E2E_READER: ${{ inputs.reader }}
+        run: node scripts/e2e/windows-all.mjs --installer setup/setup.exe --report bericht --part "$PART" --only "$ONLY"
+
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -f bericht/zusammenfassung.md ]; then
+            cat bericht/zusammenfassung.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "## Test nicht gelaufen: ein Schritt davor ist gescheitert, siehe Protokoll." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-checks-${{ strategy.job-index }}
           path: bericht
           retention-days: 3
           if-no-files-found: ignore

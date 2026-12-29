@@ -2,7 +2,7 @@
 // timeline shows. Made fresh on every run, so no real photo, video or mail
 // ever ends up in a test.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 function ffmpeg(...args) {
@@ -47,7 +47,12 @@ function docx(dir, path) {
     join(work, "word", "document.xml"),
     `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>CSP-Test Dokument &amp; Text</w:t></w:r></w:p></w:body></w:document>`,
   );
-  execFileSync("zip", ["-q", "-r", path, "[Content_Types].xml", "_rels", "word"], { cwd: work });
+  const parts = ["[Content_Types].xml", "_rels", "word"];
+  if (process.platform === "win32") {
+    // Windows' own tar writes ZIP too, going by the name's ending.
+    execFileSync("C:\\Windows\\System32\\tar.exe", ["-a", "-c", "-f", "brief.zip", ...parts], { cwd: work });
+    renameSync(join(work, "brief.zip"), path);
+  } else execFileSync("zip", ["-q", "-r", path, ...parts], { cwd: work });
   rmSync(work, { recursive: true, force: true });
 }
 

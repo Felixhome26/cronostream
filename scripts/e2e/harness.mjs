@@ -7,16 +7,14 @@
 // GTK, outside the page. `dialog(...)` lines up what the next one returns; the
 // app's own code runs unchanged up to and after that point.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import { Session, sleep, startDriver } from "./webdriver.mjs";
+import { Session, defaultBinary, sleep, startDriver } from "./webdriver.mjs";
 
 export { sleep };
 
-const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const args = process.argv.slice(2);
 const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
 
@@ -24,19 +22,13 @@ const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : n
 // characters are invisible and get lost when a file is rewritten.
 export const KEY = { escape: "\uE00C", enter: "\uE007", tab: "\uE004", control: "\uE009", shift: "\uE008", delete: "\uE017", backspace: "\uE003", left: "\uE012", right: "\uE014", home: "\uE011" };
 
-function defaultBinary() {
-  let targetDir = process.env.CARGO_TARGET_DIR;
-  if (!targetDir) {
-    const config = join(repo, "src-tauri", ".cargo", "config.toml");
-    const match = existsSync(config) && readFileSync(config, "utf8").match(/^target-dir\s*=\s*"(.+)"/m);
-    targetDir = match ? match[1] : join(repo, "src-tauri", "target");
-  }
-  return join(targetDir, "x86_64-unknown-linux-gnu", "debug", "cronostream");
-}
-
 export function photo(path, color, date, size = "320x240") {
   mkdirSync(dirname(path), { recursive: true });
-  execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `color=${color}:size=${size}`, "-frames:v", "1", "-f", "image2", "-c:v", "mjpeg", path]);
+  // Under a plain name first: not every ffmpeg on Windows takes odd or long ones.
+  const plain = join(tmpdir(), `cronostream-foto-${process.pid}.jpg`);
+  execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `color=${color}:size=${size}`, "-frames:v", "1", "-f", "image2", "-c:v", "mjpeg", plain]);
+  copyFileSync(plain, path);
+  rmSync(plain);
   if (date) utimesSync(path, date, date);
   return path;
 }
@@ -104,7 +96,8 @@ export class App {
     this.s = await Session.create(this.base, this.binary);
     await this.s.setTimeouts(60000);
     await this.s.waitFor(`return document.body && document.body.innerText.includes("Stream")`, 20000);
-    this.dpr = await this.s.exec(`return window.devicePixelRatio;`);
+    // msedgedriver counts in CSS pixels.
+    this.dpr = this.s.child ? 1 : await this.s.exec(`return window.devicePixelRatio;`);
   }
 
   /// Quits the app and starts it again with the same settings.

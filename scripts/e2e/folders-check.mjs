@@ -3,29 +3,20 @@
 // tidies it in the app, checks every file by its fingerprint, imports a file,
 // switches the scheme and lets an older backup follow. Same build and setup
 // as csp-check.mjs, then:
-//   xvfb-run -a node scripts/e2e/folders-check.mjs --stream <folder> [--binary <path>] [--keep]
-// The folder given is only read; everything happens on a copy.
+//   xvfb-run -a node scripts/e2e/folders-check.mjs [--stream <folder>] [--binary <path>] [--keep]
+// The folder given is only read; everything happens on a copy. Without one, a
+// stream of stand-ins is made.
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { Session, sleep, startDriver } from "./webdriver.mjs";
+import { join } from "node:path";
+import { photo } from "./harness.mjs";
+import { filesBelow, openedWindow, windows } from "./system.mjs";
+import { Session, defaultBinary, sleep, startDriver } from "./webdriver.mjs";
 
-const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const args = process.argv.slice(2);
 const keep = args.includes("--keep");
 const binary = args.includes("--binary") ? args[args.indexOf("--binary") + 1] : defaultBinary();
-
-function defaultBinary() {
-  let targetDir = process.env.CARGO_TARGET_DIR;
-  if (!targetDir) {
-    const config = join(repo, "src-tauri", ".cargo", "config.toml");
-    const match = existsSync(config) && readFileSync(config, "utf8").match(/^target-dir\s*=\s*"(.+)"/m);
-    targetDir = match ? match[1] : join(repo, "src-tauri", "target");
-  }
-  return join(targetDir, "x86_64-unknown-linux-gnu", "debug", "cronostream");
-}
 
 if (!existsSync(binary)) {
   console.error(`folders-check: no build at ${binary} (see the comment at the top of csp-check.mjs)`);
@@ -46,7 +37,7 @@ for (const [name, dir] of [["XDG_CONFIG_HOME", "config"], ["XDG_DATA_HOME", "dat
 const opened = join(work, "geoeffnet.txt");
 const appDir = join(work, "appdir");
 mkdirSync(join(work, "bin"));
-writeFileSync(join(work, "bin", "xdg-open"), `#!/bin/sh\n{ echo "$1"; env; } > '${opened}.neu' && mv '${opened}.neu' '${opened}'\n`, { mode: 0o755 });
+if (!windows) writeFileSync(join(work, "bin", "xdg-open"), `#!/bin/sh\n{ echo "$1"; env; } > '${opened}.neu' && mv '${opened}.neu' '${opened}'\n`, { mode: 0o755 });
 env.PATH = `${join(work, "bin")}:${process.env.PATH}`;
 if (!binary.endsWith(".AppImage")) Object.assign(env, { APPDIR: appDir, PYTHONHOME: appDir, LD_LIBRARY_PATH: appDir });
 
@@ -64,11 +55,32 @@ try {
   const shot = async (name) => writeFileSync(join(work, `${name}.png`), await s.screenshot());
   await s.waitFor(`return document.body.innerText.includes("Stream")`, 15000);
 
-  if (!args.includes("--stream")) throw new Error("--stream <Ordner> fehlt");
+  // The stream names its folders in the language set when it is made.
+  await s.exec(`localStorage.setItem("cronostream.language", "de"); location.reload();`);
+  await sleep(1500);
+  await s.waitFor(`return document.body.innerText.includes("Stream")`, 15000);
   const path = join(work, "projects", "Kopie");
-  cpSync(args[args.indexOf("--stream") + 1], path, { recursive: true });
+  if (args.includes("--stream")) cpSync(args[args.indexOf("--stream") + 1], path, { recursive: true });
+  else {
+    // A stream of stand-ins, in another scheme than the one chosen below.
+    mkdirSync(join(work, "projects"), { recursive: true });
+    const one = readFileSync(photo(join(work, "muster.jpg"), "olive"));
+    mkdirSync(join(work, "vorlagen"));
+    const made = Array.from({ length: 60 }, (_, i) => {
+      const file = join(work, "vorlagen", i % 6 ? `Foto ${i} Ä.jpg` : `Notiz ${i}.txt`);
+      writeFileSync(file, i % 6 ? Buffer.concat([one, Buffer.from(String(i))]) : `Notiz ${i}`);
+      const date = new Date(Date.UTC(2005 + (i % 12), i % 11, 1 + (i % 27), 10));
+      utimesSync(file, date, date);
+      return file;
+    });
+    await s.invoke("create_project", { name: "Kopie", parentPath: join(work, "projects") });
+    await s.invoke("add_items", { paths: made });
+    await s.invoke("tidy_folders", { scheme: "year_month_day", dateInName: false, operationId: "vorher" });
+    rmSync(join(path, "cronostream-folders-log.txt"), { force: true });
+    await s.invoke("close_current_project");
+  }
   const filesIn = (root) =>
-    execFileSync("find", [join(root, "originals"), "-type", "f", "-printf", "%P\n"]).toString().split("\n").filter(Boolean).sort();
+    filesBelow(join(root, "originals"));
   const openStream = async (p) => {
     await s.invoke("open_project", { path: p, force: true });
     const moved = await s.invoke("check_project_relocation");
@@ -115,6 +127,10 @@ try {
   await s.exec(`document.querySelector("button[aria-label='Verwalten']").click();`);
   await s.waitFor(`return document.querySelector(".file-browser__tab")`);
   await s.exec(`[...document.querySelectorAll(".file-browser__tab")].find((b) => b.innerText.includes("Ordner aufräumen")).click();`);
+  // Only with the stream's own scheme marked is the page there for good.
+  await s.waitFor(args.includes("--stream") ? `return document.querySelector('input[name="folder-scheme"]')` : `return document.querySelector(".folders-tab__current")`);
+  if (!args.includes("--stream")) await s.exec(`document.querySelectorAll('input[name="folder-scheme"]')[0].click(); const d = document.querySelector(".folders-tab input[type=checkbox]"); if (d && !d.checked) d.click();`);
+  await s.waitFor(`return document.querySelector(".folders-tab .btn--primary:not(:disabled)")`);
   const shown = await s.waitFor(`return document.querySelector(".folders-tab__preview")?.innerText;`);
   check("Vorschau erscheint", shown?.includes("Dateien werden"), shown?.replace(/\n/g, " | "));
   await shot("01-vorschau");
@@ -132,11 +148,15 @@ try {
   check("Bericht kommt ins Bild, bis zum Ende scrollbar", inView.report && inView.end && inView.scrolls, JSON.stringify(inView));
   await shot("02b-unten");
   await s.exec(`[...document.querySelectorAll(".folders-tab .btn")].find((b) => b.innerText === "Log öffnen").click();`);
-  const handed = await waitFor(() => existsSync(opened) && readFileSync(opened, "utf8"), 5000);
+  if (windows) {
+    const editor = await openedWindow("cronostream-folders-log");
+    check("Log öffnen startet das Programm für Textdateien", editor, editor ?? "kein Fenster");
+  }
+  const handed = windows ? "" : await waitFor(() => existsSync(opened) && readFileSync(opened, "utf8"), 5000);
   const [openedFile, ...openedEnv] = (handed || "").split("\n");
   // PWD is written by the stand-in's own shell.
   const leaked = openedEnv.filter((l) => !l.startsWith("PWD=")).filter((l) => l.includes("/.mount_") || l.includes(appDir) || /^(LD_LIBRARY_PATH|PYTHONHOME)=/.test(l));
-  check("Log öffnen reicht die Datei ans System weiter, ohne Reste der App-Umgebung", openedFile === join(path, "cronostream-folders-log.txt") && openedEnv.length > 5 && leaked.length === 0, leaked.join(" | ") || openedFile || "nichts angekommen");
+  if (!windows) check("Log öffnen reicht die Datei ans System weiter, ohne Reste der App-Umgebung", openedFile === join(path, "cronostream-folders-log.txt") && openedEnv.length > 5 && leaked.length === 0, leaked.join(" | ") || openedFile || "nichts angekommen");
   const logged = existsSync(logFile) ? readFileSync(logFile, "utf8").split("\n").filter((l) => l.includes("  →  ")).length : 0;
   const logShown = await s.exec(`return document.querySelectorAll(".folders-tab__log > div").length;`);
   check("Log vollständig, im Reiter sichtbar und zu öffnen", logged === count && logShown === Math.min(count, 200) && done?.includes("Log öffnen"), `${logged} Zeilen in der Datei, ${logShown} im Reiter`);

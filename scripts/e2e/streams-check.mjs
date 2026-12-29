@@ -2,9 +2,10 @@
 // whole: create, rename, open, back up (also cancelled), restore, delete with
 // and without its log, bring back. Same build and setup as csp-check.mjs:
 //   xvfb-run -a node scripts/e2e/streams-check.mjs [--binary <path>] [--port <n>] [--keep]
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { photo, runCheck, sleep, textFile } from "./harness.mjs";
+import { readOnlyFolder, undeletable, windows } from "./system.mjs";
 
 await runCheck("streams", async (app) => {
   const { s, check, work } = app;
@@ -23,7 +24,8 @@ await runCheck("streams", async (app) => {
   check("Leerer Start zeigt die Begrüßung", await app.says("Willkommen bei CronoStream!"));
 
   // ---- create ----------------------------------------------------------------
-  const long = "Ä".repeat(140);
+  // Linux counts 255 bytes for a name, Windows 255 characters.
+  const long = "Ä".repeat(windows ? 260 : 140);
   for (const [typed, expected] of [["Familie & Söhne: Teil 1/2 „alt“ ?", "Familie & Söhne: Teil 1/2 „alt“ ?"], [long, long]]) {
     await app.click("button", (await tiles()).length ? "Stream erstellen" : "Ersten Stream erstellen");
     await app.see(".modal-card .text-input");
@@ -71,7 +73,7 @@ await runCheck("streams", async (app) => {
   // Nowhere to write.
   const locked = join(work, "gesperrt");
   mkdirSync(locked);
-  chmodSync(locked, 0o555);
+  const unlock = readOnlyFolder(locked);
   await app.click("button", "Stream erstellen");
   await app.fill(".modal-card .text-input", "Nirgends");
   await app.dialog(locked);
@@ -181,16 +183,15 @@ await runCheck("streams", async (app) => {
 
   // A folder that cannot go (here: write-protected surroundings; on Windows a
   // file open in another program): the stream has to stay whole.
-  const parent = join(path, "..");
   const before = readdirSync(path, { recursive: true }).length;
-  chmodSync(parent, 0o555);
+  const release = windows ? await undeletable(original) : readOnlyFolder(join(path, ".."));
   await menu("Neuer Name", "Endgültig löschen");
   await app.see(".delete-dialog__keep");
   await app.click(".modal-card .btn--danger", "Weiter");
   await app.click(".modal-card .btn--danger", "Endgültig löschen", { ms: 10000 });
   const kept = await app.says("Es wurde nichts gelöscht", 6000);
   await app.shot("loeschen-verweigert");
-  chmodSync(parent, 0o755);
+  await release();
   check("Nicht löschbarer Stream bleibt vollständig, mit Meldung", kept && readdirSync(path, { recursive: true }).length === before && (await tiles()).includes("Neuer Name"), `${readdirSync(path, { recursive: true }).length} von ${before} Dateien`);
   await app.click(".modal-card button", "Zurück");
   await app.click(".modal-card button", "Abbrechen");
@@ -240,5 +241,5 @@ await runCheck("streams", async (app) => {
   const broken = (await app.text(".start-screen__error")) ?? (await app.text(".modal-card")) ?? "";
   await app.shot("kaputte-datenbank");
   check("Beschädigte Datenbank: Meldung, App bleibt bedienbar", broken.length > 0 && (await app.count(".start-screen")) === 1, broken.replace(/\n/g, " ").slice(0, 160));
-  chmodSync(locked, 0o755);
+  unlock();
 });

@@ -3,10 +3,10 @@
 // and Protokoll with undo. Every step is clicked, then looked up in the
 // database and on the disk. Same build and setup as csp-check.mjs:
 //   xvfb-run -a node scripts/e2e/fileops-check.mjs [--binary <path>] [--port <n>] [--keep]
-import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { KEY, photo, runCheck, sleep, textFile } from "./harness.mjs";
+import { saveAs, undeletable } from "./system.mjs";
 
 await runCheck("fileops", async (app) => {
   const { s, check, work } = app;
@@ -144,20 +144,11 @@ await runCheck("fileops", async (app) => {
 
   // ---- path list ------------------------------------------------------------------
   await app.mark("rot.jpg", "blau.jpg");
-  // The one dialog the backend opens itself: GTK's own, operated for real.
+  // The one dialog the backend opens itself: the system's own, operated for real.
   await app.action("Pfadliste als Textdatei");
-  const desk = (...a) => { try { return execFileSync("xdotool", a, { encoding: "utf8" }).trim(); } catch { return ""; } };
-  await app.until(() => desk("search", "--onlyvisible", "--class", "cronostream").split("\n").length > 1, 6000);
-  await sleep(800);
-  execFileSync("import", ["-window", "root", join(work, "speichern-dialog.png")]);
-  const dialogWindow = desk("search", "--onlyvisible", "--class", "cronostream").split("\n").at(-1);
-  desk("windowfocus", dialogWindow);
-  desk("key", "ctrl+a");
-  desk("type", "--delay", "30", join(work, "liste.txt"));
-  await sleep(500);
-  desk("key", "Return");
+  await saveAs(join(work, "liste.txt"), join(work, "speichern-dialog.png"));
   await app.until(() => existsSync(join(work, "liste.txt")));
-  const listed = existsSync(join(work, "liste.txt")) ? readFileSync(join(work, "liste.txt"), "utf8").trim().split("\n") : [];
+  const listed = existsSync(join(work, "liste.txt")) ? readFileSync(join(work, "liste.txt"), "utf8").trim().split(/\r?\n/) : [];
   check("Pfadliste gespeichert, jeder Pfad stimmt", listed.length === 2 && listed.every((p) => existsSync(p)));
 
   // ---- replace ----------------------------------------------------------------------
@@ -221,13 +212,13 @@ await runCheck("fileops", async (app) => {
   await app.until(() => !item("rot.jpg").removed_at);
   check("Mit Quelle wieder da: Datei kommt zurück, Drehung und Notiz bleiben", existsSync(item("rot.jpg").stored_path) && item("rot.jpg").rotation === 90 && item("rot.jpg").note === "Urlaub", existsSync(item("rot.jpg").stored_path) ? "" : "Eintrag wieder auf der Zeitleiste, aber ohne Datei");
 
-  // ---- a folder that turned read-only ---------------------------------------------------
+  // ---- a file that cannot go ---------------------------------------------------
   const folder = join(item("brief.txt").stored_path, "..");
   await app.manage("Datei-Operationen");
   await app.mark("brief.txt");
   await app.action("Aus dem Stream entfernen");
   await app.until(() => item("brief.txt").removed_at);
-  chmodSync(folder, 0o555);
+  const release = await undeletable(item("brief.txt").stored_path);
   await app.manage("Papierkorb");
   await app.mark("brief.txt");
   await app.action("Löschen + aus Datenbank");
@@ -236,7 +227,7 @@ await runCheck("fileops", async (app) => {
   const toast = await s.exec(`return [...document.querySelectorAll("[class*=toast]")].map((e) => e.innerText).join(" ").trim();`);
   const stillFile = readdirSync(folder).some((n) => n.includes("brief"));
   check("Nicht löschbare Datei: nicht als gelöscht gemeldet", !(stillFile && !item("brief.txt")), `Datei ${stillFile ? "da" : "weg"}, Eintrag ${item("brief.txt") ? "da" : "weg"}, Meldung: ${toast}`);
-  chmodSync(folder, 0o755);
+  await release();
 
   // ---- undo the import ---------------------------------------------------------------------
   await app.manage("Protokoll");
@@ -249,7 +240,30 @@ await runCheck("fileops", async (app) => {
   if (question.includes("Neuere")) await app.click(".modal-card .btn", "Neuere Änderungen");
   await sleep(600);
   await app.click(".modal-card button", "Kopie behalten");
-  await app.until(() => live() === 0);
+  // Watched in the window only: looking into the database meanwhile slows the
+  // many small writes down.
+  // E2E_READER=1 does look, to provoke a hang seen once that way.
+  const from = Date.now();
+  let noted = false;
+  let locked = 0;
+  while ((await app.count(".modal-card")) && Date.now() - from < 60000) {
+    if (process.env.E2E_READER) {
+      try {
+        live();
+      } catch {
+        locked += 1;
+      }
+    }
+    await sleep(200);
+    if (noted || Date.now() - from < 8000) continue;
+    noted = true;
+    await app.shot("haengt");
+    const answers = await s.exec(`window.__alive = null; window.__TAURI_INTERNALS__.invoke("list_action_log", { query: null, limit: 5, offset: 0 }).then(() => (window.__alive = "ja"), (e) => (window.__alive = String(e)));`).then(() => sleep(3000)).then(() => s.exec(`return window.__alive;`));
+    console.log(`HÄNGT: Protokoll abrufbar: ${answers}; im Stream: ${readdirSync(path).join(", ")}; Knöpfe: ${(await app.text(".modal-card"))?.replace(/\n/g, " ")}; Fokus: ${await s.exec(`return document.activeElement?.outerHTML.slice(0, 200);`)}; rückgängig: ${JSON.stringify(app.rows(path, "SELECT id, reverted FROM action_log_entry"))}; im Bestand: ${live()}`);
+  }
+  if (locked) console.log(`Datenbank ${locked}× gesperrt`);
+  const seconds = (Date.now() - from) / 1000;
+  check("Alles rückgängig dauert nicht spürbar lange", seconds < 10, `${seconds.toFixed(1)} s`);
   check("Import zurückgenommen, Kopien behalten", live() === 0 && existsSync(item("gruen.jpg").stored_path), `${importRow.label}: ${question.slice(0, 90)}`);
   await app.leaveManager();
   check("Zeitleiste danach leer", (await app.count(".timeline-tile")) === 0);

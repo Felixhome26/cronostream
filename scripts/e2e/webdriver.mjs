@@ -2,10 +2,30 @@
 // plain fetch against tauri-driver, so the checks need no npm packages.
 // tauri-driver (`cargo install tauri-driver`) forwards to WebKitWebDriver
 // (Debian/Ubuntu: `webkit2gtk-driver`), i.e. the real WebKitGTK webview.
+//
+// On Windows the same interface drives the installed app's WebView2, see
+// windows-driver.mjs.
 import { spawn } from "node:child_process";
-import { openSync } from "node:fs";
+import { existsSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { endWindowsApp, launchWindowsApp, sizeWindow, startWindowsDriver } from "./windows-driver.mjs";
+
+const windows = process.platform === "win32";
+
+/** The end-to-end build on Linux (see csp-check.mjs), the installed app on Windows. */
+export function defaultBinary() {
+  if (windows) return join(process.env.LOCALAPPDATA, "CronoStream", "cronostream.exe");
+  const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  let targetDir = process.env.CARGO_TARGET_DIR;
+  if (!targetDir) {
+    const config = join(repo, "src-tauri", ".cargo", "config.toml");
+    const match = existsSync(config) && readFileSync(config, "utf8").match(/^target-dir\s*=\s*"(.+)"/m);
+    targetDir = match ? match[1] : join(repo, "src-tauri", "target");
+  }
+  return join(targetDir, "x86_64-unknown-linux-gnu", "debug", "cronostream");
+}
 
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 
@@ -16,6 +36,7 @@ const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 /// Checks running side by side need a `port` of their own; the driver behind
 /// it takes `port + 1000`.
 export async function startDriver({ port = 4444, env = {}, log }) {
+  if (windows) return startWindowsDriver({ log });
   const tauriDriver = join(homedir(), ".cargo", "bin", "tauri-driver");
   const driver = spawn("dbus-run-session", ["--", tauriDriver, "--port", String(port), "--native-port", String(port + 1000)], {
     env: { ...process.env, ...env },
@@ -47,6 +68,12 @@ export async function startDriver({ port = 4444, env = {}, log }) {
 
 export class Session {
   static async create(base, application) {
+    if (windows) {
+      const { id, child } = await launchWindowsApp(base, application, call);
+      const session = new Session(base, id);
+      session.child = child;
+      return session;
+    }
     const res = await call(base, "POST", "/session", {
       capabilities: { alwaysMatch: { "tauri:options": { application } } },
     });
@@ -59,6 +86,7 @@ export class Session {
   }
 
   cmd(method, path, body) {
+    if (this.child && method === "POST" && path === "/window/rect") return sizeWindow(this.child, body);
     return call(this.base, method, `/session/${this.id}${path}`, body);
   }
 
@@ -103,8 +131,11 @@ export class Session {
     return this.cmd("POST", "/timeouts", { script });
   }
 
-  close() {
-    return this.cmd("DELETE", "");
+  /** Ends the session and with it the app. */
+  async close() {
+    if (!this.child) return this.cmd("DELETE", "");
+    await this.cmd("DELETE", "").catch(() => {});
+    await endWindowsApp(this.child);
   }
 
   /** Polls `script` (returns truthy when done) until it holds or `ms` pass. */
